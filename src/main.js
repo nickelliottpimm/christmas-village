@@ -156,9 +156,8 @@ function step(dt) {
   elapsed += dt;
   t = (t + (dt * (fast ? 12 : 1)) / DAY) % 1;
   applySky(t);
-  village.update(t, dt);
-
   const night = t > 0.78 ? Math.min(1, (t - 0.78) / 0.05) : t < 0.24 ? 1 : Math.max(0, 1 - (t - 0.24) / 0.04);
+  village.update(t, dt, scene.background, night);
   starMat.opacity = night * (1 - snowAmount * 0.5);
   flakeMat.color.set(0x8f9ccc).lerp(cb.set(0xf0f5ff), 1 - night * 0.5);
 

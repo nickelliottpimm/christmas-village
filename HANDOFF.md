@@ -1,64 +1,52 @@
 # Handoff
 
-Branch: `claude/awesome-mendel-8cir66` (pushed, **not merged to main**). `main` still has only the repo move.
+Branch: `claude/awesome-mendel-8cir66`, pushed. **Step 2 is merged into `main`** (fast-forward to `c74e9ab`, build checked), so Vercel can show it. **Step 3 is on the branch only**, not merged.
 
 ## Screenshots (`handoff/`)
-- `day.png`, `dusk.png`, `night.png`, `bw-day.png`, `bw-night.png`, `safe.png`: 960x720, which is 3x the 320x240 base, at zoom 2.
-- `crt-1280x720.png`: `?crt=1` at night with the safe-area guide, stretched for the modulator.
-- The clock is paused and the train placed for each shot, so the only random thing is the falling snow. Day and dusk show the train on the front-left straight and behind the right-hand row; night shows it on the front-right straight.
+- `day.png`, `night.png`, `bw-day.png`, `bw-night.png`: the three you asked for, plus B&W by day. 960x720 = 3x the 320x240 base, zoom 2.
+- `dusk.png`, `safe.png` (safe-area guide on) and `crt-1280x720.png` (`?crt=1`, night).
+- The clock is paused and the train placed for each shot. It sits behind the houses so it doesn't hide the deer or the stable; at dusk it's on the front-left straight.
 
 ## What changed
-1. **6 houses with clear gaps.** Three per back row, 12 or 14 voxels wide, 4-voxel gaps. Each has a different wall and roof colour; one is dark-wood chalet style. Two have fairy lights. Each row starts at -12, so there's open ground around the church. The `?plan=1` stand-ins are gone now that everything is built.
-2. **CRT mode `?crt=1`.**
-   - The render stays 320x240. The canvas is scaled 4x across and 3x down at 1280x720, so it fills the screen with no bars.
-   - The safe-area guide stretches with it (1024x576 at 1280x720).
-   - Other sizes get the largest whole-pixel scale per axis; 1920x1080 is 6x by 4x with bars top and bottom.
-   - Normal mode is unchanged.
-3. **Snowman.** The hat is now 2x2x2 (was 3x3x3) and set back on a 3-high head, so the face, head and body read white. Scarf and nose stay.
-4. **Church** in the far corner.
-   - Stone nave with a slate roof, door and round window on the end facing the square, and three tall windows along the side.
-   - Tower behind the nave with a gold clock, dark belfry openings and a stepped copper spire with a gold ball. The top is at y 33, inside the safe area.
-   - The tower sits 4 voxels in from the track's back corner so the train clears it.
-   - A short path and a lamp lead from the door to the street corner.
-5. **Window and street lights.**
-   - All house and church windows light up one by one at dusk.
-   - 5 new street lamps (4 in the gaps between houses, 1 by the church) light up with the glow-pool trick, no real light.
-   - Real point lights are still 2, the lamps on the square.
-6. **Steam train loop.**
-   - Locomotive (green, brass band, red wheels, cab, headlamp) and 3 red-and-cream carriages, about one loop every 50 s.
-   - The track is a rounded square, centreline 39 out from the middle, with a gravel bed and timber sleepers. It has no rails, because a rail would be 1 voxel wide and break the 2 px rule.
-   - The train runs behind the houses at the back and along the front edge, and steams from its chimney.
-   - Carriage windows and the headlamp light up at dusk.
-   - It casts no shadow, because shadows are only redrawn every 0.5 s.
-   - Draw cost is 4 calls: carriages are one instanced mesh, their windows another.
-7. **Tools.**
-   - New `tools/crt-check.js`.
-   - `tools/shots.js` now pauses the clock and places the train.
-   - New test hooks `pause`, `calm` (hide snow and smoke) and `train`.
-8. **Docs.** SCOPE.md records 6 houses, CRT mode and the train and church details. CLAUDE.md lists `?crt=1` and the tools.
+1. **Church clock lit at night.**
+   - 4x4 clock faces on the two tower faces the camera sees, above the nave roof. They are gold by day and lit pale at night, and the belfry openings above them glow dimly.
+   - Measured in `bw-night.png`: the clock reaches ~242 grey levels against ~19 for the sky beside the spire.
+2. **Square lamps** moved to the square's left and right corners as seen on screen. Nothing now stands on the line to the church door or the tree. They are still the 2 real lights they were.
+3. **Track:** unchanged, no rails.
+4. **Snowman** moved to the front corner, right of the tree's line, with open snow behind it on screen. One pass, as asked.
+5. **Step 3**
+   - **a. Christmas market.**
+     - Big tree in the middle: 5 tiers, light snow, ~30 coloured bulbs that twinkle, a lamp-bright star, a large warm glow on the cobbles and a real light. It's the brightest thing at night (~247 grey levels in B&W).
+     - Its top is at y 20, which on screen is below the church door and far below the spire.
+     - 4 stalls on the back edges of the square: timber, posts, a counter with goods, a striped awning (2-wide stripes), snow on the roof, lights under the awning and a glow in front.
+     - The back corner of the square stays open, so the view of the church door is clear.
+   - **b. Nativity stable**, front right.
+     - Open front facing the camera, lean-to roof tall at the front so you can see in, straw floor.
+     - Mary, Joseph and the manger inside, a lantern under the eave and a star above.
+     - Warm glow on the snow plus a real light.
+   - **c. Deer**, front left. Three dark deer in a staggered line (one grazing, one stag, one standing) with pale rump patches, and pines at either end so none stand in front of them. All kept low enough that nothing rises over the square's front edge.
+   - **d. Hills** as a backdrop.
+     - A ridge just outside the tile on the two back sides, coloured from the sky each frame: a little lighter by day, barely visible at night.
+     - Shaped from a target outline on screen, low behind the church and rising to the sides, so the spire stays clear against the sky.
+     - My first version used round hills set far back. They came out huge on screen, because further back means higher in this view, so I replaced them.
+   - **Real lights:** 4 (+2: tree and stable).
+6. SCOPE.md records the hills-as-backdrop decision, the lamp move, the lit clock, the market and front-area layout, and no rails.
 
 ## Checked
-- `npm run build` works. No console errors in any screenshot run, the CRT check or the soak.
-- **CRT acceptance.** At 1280x720 with `?crt=1` the canvas is exactly 0,0,1280,720 with a 320x240 buffer. Squeezed to 960x720, the screenshot matches normal mode at 960x720 on all 691,200 pixels (`tools/crt-check.js`).
-- **The train never covers the market.** On the front straights the top of the train is always ~10 world units (~21 px) below the square's front edge on screen. I worked that out from the projection and it shows in the shots.
-- **Everything inside the safe area** (`safe.png`), spire included.
-- **Cost.**
-  - 26 draw calls with the shadow pass, 19 without (step 1 had 15 and 11). Still 2 point lights.
-  - Over a 6-hour simulated run the heap rises to ~10.6 MB in the first 2-3 hours and then stays flat. Geometry, texture and shader counts are constant.
-  - I removed a small per-frame allocation in the track maths along the way.
-- **Night B&W.** Houses stay darker than the snow; the lighting is unchanged from last session.
+- `npm run build` works. No console errors in the screenshot runs, the CRT check or the soak.
+- `?crt=1` still matches normal mode pixel for pixel (0 of 691,200 differ).
+- Everything important is inside the safe area. Only the hills reach past it, which is fine for a backdrop.
+- Cost: 28 draw calls (21 without the shadow pass, was 26 / 19) and 4 point lights. Over a 3-hour simulated run the heap settles at ~12.6 MB with constant object counts.
+- Day, dusk, night and both B&W shots, looked at closely around the tree, church, stable and deer.
 
 ## Not checked
-- **Nothing seen on the CRT or the modulator yet**, including whether 4x by 3x through it looks right.
-- Real-hardware frame rate and an overnight run on the TV. The soak runs in a headless browser with software GL.
-- **Night B&W contrast** for the new houses and church was only eyeballed, not measured. The church tower against the night sky is the faintest edge.
-- Dusk at one moment only. The train was looked at in three positions, not through a whole loop on screen; the corners were checked in code, not by eye.
+- Nothing seen on the CRT yet, including whether the deer and stable figures read at that size. The figures are 2x2 voxels, so they may not.
+- Real-hardware frame rate with 4 point lights. Each real light costs every lit pixel, and weak TV hardware is where that would show.
+- The stable is the weakest read by day: mostly roof and timber. Its warm glow carries it at night.
+- The deer took three passes to stop overlapping. They still touch a little on screen.
 
 ## Questions for you
-1. On the CRT, is the train the right size and speed (one loop in ~50 s)? It could stop at a station later.
-2. Is the track readable without rails, or would you rather break the 2 px rule for rails?
-3. Is the church tower clear enough at night, or should it get a lit clock face?
-4. OK to merge into `main` after you've looked?
-
-## Next (step 3 per SCOPE)
-Snowy hills and forest, deer, the Christmas market with the big tree, the nativity stable.
+1. Do the deer and the stable's figures read on the CRT, or should they be bigger?
+2. Is the tree bright enough as the focal point, or too much? Its glow is the brightest area at night.
+3. Should the hills be more visible by day? I kept them faint.
+4. OK to merge step 3 into `main` after you've looked?

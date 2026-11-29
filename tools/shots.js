@@ -30,10 +30,10 @@ const path = require('path');
   };
   // [name, time of day, train position (fraction of loop), black and white, safe-area guide]
   const info = await shoot('', { width: 960, height: 720 }, [
-    ['day', 0.5, 0.02], ['dusk', 0.745, 0.6], ['night', 0.92, 0.27],
-    ['bw-day', 0.5, 0.02, 1], ['bw-night', 0.92, 0.27, 1], ['safe', 0.5, 0.02, 0, 1],
+    ['day', 0.5, 0.55], ['dusk', 0.745, 0.06], ['night', 0.92, 0.8],
+    ['bw-day', 0.5, 0.55, 1], ['bw-night', 0.92, 0.8, 1], ['safe', 0.5, 0.55, 0, 1],
   ]);
-  await shoot('?crt=1', { width: 1280, height: 720 }, [['crt-1280x720', 0.92, 0.27, 0, 1]]);
+  await shoot('?crt=1', { width: 1280, height: 720 }, [['crt-1280x720', 0.92, 0.8, 0, 1]]);
   console.log('frame', JSON.stringify(info));
   console.log('errors:', JSON.stringify(errs));
   await b.close();

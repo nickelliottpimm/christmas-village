@@ -18,7 +18,11 @@ import { Vox, C, rnd, hash } from './vox.js';
             First houses start at -12, so the church stands clear.
     TRACK   rounded square, centreline 39 out from the middle, bed 5 wide: behind the houses
             at the back, along the front edge in front. Never near the plaza.
-    FRONT   x or z 15..35 in front of the plaza: low things only (snowman, small trees, later the station)
+    FRONT   x or z 15..35 in front of the plaza: low things only. Front left: deer and pines.
+            Front right: nativity stable. Front corner: snowman (off the tree's line).
+    MARKET  big tree at 0,0 (top y 20: below the church door on screen), 4 stalls on the back edges
+            of the square, lamps on the square's left and right corners (on screen)
+    HILLS   backdrop ridge outside the tile (x or z -62..-55), low behind the church
 
   Draw calls are kept flat: all static scenery is one mesh, each house is one mesh (it needs
   its own night glow), and windows, glow pools, bulbs and smoke are one instanced mesh each.
@@ -29,7 +33,8 @@ export const PLAZA = { x0: -14, x1: 13, z0: -14, z1: 13 };
 const STREET = { a: -19, b: -15, end: 34 };
 
 const DARK = new THREE.Color(0x27344d), GLASS = new THREE.Color(0x8792ab), WARM = new THREE.Color(0xffb44a), LAMP = new THREE.Color(0xffd27a);
-const FAIRY = [0xff4b3e, 0xffc23d, 0x5ee07a, 0x5aa8ff].map(c => new THREE.Color(c));
+const FAIRY = [0xff4b3e, 0xffc23d, 0x5ee07a, 0x5aa8ff, 0xfff0c8].map(c => new THREE.Color(c));
+const CLOCK_DAY = new THREE.Color(0xd9c27a), CLOCK_NIGHT = new THREE.Color(0xfff2c8), HILL = new THREE.Color(0xeef3fa);
 
 // rot 0: back-right row, faces +z.  rot 1: back-left row, faces +x.  c: centre along the row.
 // hx 6 = 12-wide cottage (door left, one window), hx 7 = 14-wide house (door centre, two windows).
@@ -91,7 +96,7 @@ function instanced(geo, mat, mats) {
 
 export function buildVillage(world) {
   const stat = new Vox(); // all static scenery: ground, track, church, pines, lamp posts, snowman
-  const winM = [], poolM = [], fairyM = [], fairyD = [], bulbM = [], lampPoolM = [], chimneys = [], houses = [];
+  const winM = [], clockM = [], poolM = [], fairyM = [], fairyD = [], bulbM = [], lampPoolM = [], chimneys = [], houses = [];
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3();
   const UP = new THREE.Vector3(0, 1, 0);
   const local = (parent, x, y, z, ry, sx, sy, rx = 0) =>
@@ -232,10 +237,13 @@ export function buildVillage(world) {
     stat.box(tx0, 0, tz0, tx1, th, tz1, speckle(C.stone, C.stone2));
     for (const [px, pz] of [[tx0, tz0], [tx1 - 1, tz0], [tx0, tz1 - 1], [tx1 - 1, tz1 - 1]])
       stat.box(px, 0, pz, px + 1, th, pz + 1, C.stone2);
-    for (const [y0, col] of [[16, C.gold], [19, C.iron]]) {
-      stat.box(-32, y0, tz1, -31, y0 + 1, tz1, col); // +z face
-      stat.box(tx1, y0, -32, tx1, y0 + 1, -31, col); // +x face
-    }
+    // clock face 4x4 (gold by day, lit at night so the tower is easy to find) and belfry openings 2x2,
+    // on the two faces the camera sees, above the nave ridge
+    stat.box(-33, 17, tz1, -30, 20, tz1, C.gold); stat.box(tx1, 17, -33, tx1, 20, -30, C.gold);
+    stat.box(-32, 22, tz1, -31, 23, tz1, C.iron); stat.box(tx1, 22, -32, tx1, 23, -31, C.iron);
+    const face = (x, y, z, ry, w) => new THREE.Matrix4().compose(V.set(x, y, z), Q.setFromAxisAngle(UP, ry), S.set(w, w, 1));
+    clockM.push(face(-31, 19, tz1 + 1.05, 0, 4), face(tx1 + 1.05, 19, -31, Math.PI / 2, 4));
+    clockM.push(face(-31, 23, tz1 + 1.05, 0, 2), face(tx1 + 1.05, 23, -31, Math.PI / 2, 2));
     // stepped spire: 8x8 eave, 6x6, 4x4, 2x2, gold ball. Top at y 33 (safe area limit ~35 here).
     stat.box(tx0 - 1, th + 1, tz0 - 1, tx1 + 1, th + 1, tz1 + 1, C.copper);
     stat.box(tx0, th + 2, tz0, tx1, th + 3, tz1, C.copper);
@@ -249,7 +257,8 @@ export function buildVillage(world) {
   }
 
   /* ---------- pines (placeholders until the forest) ---------- */
-  function pine(px, pz, tiers) {
+  // snow: share of rim voxels that are snowy. bulbs: collect rim voxels the camera sees, for tree lights.
+  function pine(px, pz, tiers, { snow = 0.7, top = true, bulbs = null } = {}) {
     stat.box(px - 1, 0, pz - 1, px, 2, pz, C.trunk);
     let y = 3;
     for (let k = tiers; k >= 1; k--) {
@@ -260,15 +269,18 @@ export function buildVillage(world) {
           const d = Math.abs(x + 0.5) + Math.abs(z + 0.5) + Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5));
           if (d > r * 2) continue;
           const outer = d > r * 2 - 2.4;
-          stat.set(px + x, y, pz + z, outer && step === 0 ? (rnd() < 0.7 ? C.snow : C.pine2) : (rnd() < 0.3 ? C.pine2 : C.pine));
+          stat.set(px + x, y, pz + z, outer && step === 0 ? (rnd() < snow ? C.snow : C.pine2) : (rnd() < 0.3 ? C.pine2 : C.pine));
+          if (bulbs && outer && step === 0 && x + z >= -1) bulbs.push([px + x, y, pz + z]);
         }
         y++;
       }
     }
-    stat.set(px - 1, y, pz - 1, C.snow);
+    if (top) stat.set(px - 1, y, pz - 1, C.snow);
+    return y;
   }
   // front sides only, inside the track. Small, so they never hide the plaza.
-  pine(5, 30, 3); pine(30, -4, 3); pine(29, 12, 2); pine(17, 30, 2);
+  pine(-9, 31, 2); pine(23, 32, 2);                   // front left: pines at the ends, deer between (none in front of them)
+  pine(32, 6, 2);                                     // front right, beside the stable
 
   /* ---------- snowman: mostly white. Two balls, head, red scarf, small hat, carrot nose ---------- */
   function ball(cx, cz, y0, h, r, col) {
@@ -279,7 +291,7 @@ export function buildVillage(world) {
     }
   }
   {
-    const cx = -11.5, cz = 26.5, x0 = cx - 1.5, z0 = cz - 1.5; // front-left, clear of the plaza and the house rows
+    const cx = 30.5, cz = 24.5, x0 = cx - 1.5, z0 = cz - 1.5; // front corner, off the tree's line, open snow behind it
     ball(cx, cz, 0, 4, 3.6, C.snow);                       // 7 wide
     ball(cx, cz, 4, 3, 2.6, C.snow);                       // 5 wide
     stat.box(x0, 7, z0, x0 + 2, 7, z0 + 2, C.red);          // scarf
@@ -308,11 +320,106 @@ export function buildVillage(world) {
         Q.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), S.set(12, 12, 1)));
     }
   }
-  lamp(-11, -11, true);                     // square: 2 real lights
-  lamp(10, 10, true);
+  lamp(-13, 11, true);                      // square, left and right corners on screen: 2 real lights
+  lamp(11, -13, true);                      // (clear of the lines to the church door and the tree)
   lamp(1, -19, false); lamp(19, -19, false); // back-right street, in the gaps between houses
   lamp(-19, 1, false); lamp(-19, 19, false); // back-left street
   lamp(-20, -24, false);                      // by the church door
+
+  // local -> world for small static models. rot 0: front (+z local) faces world +z; each step turns 90 degrees:
+  // rot 1 faces +x, rot 3 turns a model built along +x to run along +z
+  const turn = (x, z, rot) => { for (let i = 0; i < rot; i++) { const t = x; x = z; z = -t; } return [x, z]; };
+  const model = (cx, cz, rot) => {
+    const put = (x, y, z, c) => { const [wx, wz] = turn(x + 0.5, z + 0.5, rot); stat.set(cx + Math.floor(wx), y, cz + Math.floor(wz), c); };
+    const box = (x0, y0, z0, x1, y1, z1, c) => {
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) put(x, y, z, typeof c === 'function' ? c(x, y, z) : c);
+    };
+    const at = (x, y, z) => { const [wx, wz] = turn(x, z, rot); return V.set(cx + wx, y, cz + wz); };
+    return { put, box, at };
+  };
+  const groundGlow = (p, w, d) => lampPoolM.push(new THREE.Matrix4().compose(V.set(p.x, 0.07, p.z), Q.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), S.set(w, d, 1)));
+  const realLight = (p, power, dist) => {
+    const l = new THREE.PointLight(0xffa04a, 0, dist, 1.4);
+    l.position.copy(p); l.userData.power = power; world.add(l); lampLights.push(l);
+  };
+
+  /* ---------- Christmas market: big lit tree in the middle, 4 stalls on the back edges of the square ---------- */
+  {
+    // the tree: 5 tiers, light snow, lights on the rim the camera sees, a star on top.
+    // Top at y 20: on screen it stays below the church door and far below the spire.
+    const rim = [];
+    const top = pine(0, 0, 5, { snow: 0.25, top: false, bulbs: rim });
+    rim.forEach(([x, y, z], i) => {
+      if (hash(x, z, y) > 0.45) return;
+      fairyM.push(new THREE.Matrix4().makeTranslation(x + 0.5, y + 1.5, z + 0.5));
+      fairyD.push(i);
+    });
+    bulbM.push(new THREE.Matrix4().makeTranslation(0, top + 1, 0)); // star, 2x2x2, lamp-bright
+    groundGlow(V.set(0, 0, 0), 26, 26);
+    realLight(new THREE.Vector3(0, 9, 3), 160, 34);                 // real light 3 of 4
+
+    // stalls: 6 wide, 4 deep, front at local z 3; striped awning (2-wide stripes), goods on the counter
+    const AWN = [[C.red, C.cream], [C.roofGreen, C.cream], [C.roofSlate, C.cream], [C.red, C.gold]];
+    const GOODS = [C.gold, C.red, C.pine2, C.carriage];
+    function stall(cx, cz, rot, n) {
+      const { box, put, at } = model(cx, cz, rot);
+      box(0, 0, 0, 5, 4, 0, C.timber2);                      // back wall
+      box(0, 0, 1, 0, 1, 1, C.timber2); box(5, 0, 1, 5, 1, 1, C.timber2);
+      box(0, 0, 2, 1, 4, 3, C.timber); box(4, 0, 2, 5, 4, 3, C.timber); // 2x2 posts
+      box(2, 0, 2, 3, 1, 3, C.timber2);                      // counter
+      box(2, 2, 2, 2, 2, 3, GOODS[n % 4]); box(3, 2, 2, 3, 2, 3, GOODS[(n + 1) % 4]);
+      box(-1, 5, -1, 6, 5, 3, C.timber);                     // roof
+      box(-1, 6, -1, 6, 6, 3, (x, y, z) => (hash(x, z, n) < 0.2 ? C.snow2 : C.snow));
+      for (let x = -1; x <= 6; x++) { const c = AWN[n][((x + 1) >> 1) % 2]; put(x, 5, 4, c); put(x, 4, 4, c); } // awning, 2 high
+      for (const x of [0.5, 3, 5.5]) { // string of lights under the awning
+        const p = at(x, 3.5, 5); fairyM.push(new THREE.Matrix4().makeTranslation(p.x, p.y, p.z)); fairyD.push(n * 3 + x * 2);
+      }
+      groundGlow(at(3, 0, 7), 10, 10);
+    }
+    stall(-8, -12, 0, 0); stall(4, -12, 0, 1);   // back-right edge, facing +z
+    stall(-12, -2, 1, 2); stall(-12, 10, 1, 3);  // back-left edge, facing +x
+  }
+
+  /* ---------- nativity stable, front right: open front facing +z, lantern, star on the ridge ---------- */
+  {
+    const { box, put, at } = model(19, -8, 0);
+    // lean-to, tall at the open front and low at the back, so the camera sees in under the eave
+    const roofY = z => 5 + Math.floor((z + 1) / 2);
+    box(0, 0, 0, 9, 4, 0, C.timber2);                        // back wall
+    for (const x of [0, 9]) for (let z = 1; z <= 4; z++) box(x, 0, z, x, roofY(z) - 1, z, C.timber2); // side walls
+    box(0, 0, 5, 1, roofY(5) - 1, 6, C.timber); box(8, 0, 5, 9, roofY(5) - 1, 6, C.timber); // 2x2 front posts
+    for (let z = -1; z <= 7; z++) for (let x = -1; x <= 10; x++) {
+      put(x, roofY(z), z, C.roofBrown);
+      put(x, roofY(z) + 1, z, z === 7 || x < 0 || x > 9 ? C.roofBrown : hash(x, z, 23) < 0.2 ? C.snow2 : C.snow);
+    }
+    for (let x = 1; x <= 8; x++) for (let z = 1; z <= 6; z++) put(x, -1, z, C.straw); // straw floor
+    box(4, 0, 2, 5, 1, 3, C.timber); box(4, 2, 2, 5, 2, 3, C.straw); // manger
+    box(2, 0, 2, 3, 3, 3, C.robe); box(2, 4, 2, 3, 4, 3, C.skin);    // Mary
+    box(6, 0, 2, 7, 4, 3, C.roofBrown); box(6, 5, 2, 7, 5, 3, C.skin); // Joseph
+    const lantern = at(5, 6, 6.5);
+    bulbM.push(new THREE.Matrix4().makeTranslation(lantern.x, lantern.y, lantern.z));
+    const star = at(5, roofY(7) + 4, 7);
+    bulbM.push(new THREE.Matrix4().makeTranslation(star.x, star.y, star.z));
+    groundGlow(at(5, 0, 10), 16, 12);
+    realLight(at(5, 4, 5).clone(), 90, 22);                   // real light 4 of 4: warm lantern glow
+  }
+
+  /* ---------- deer, front left among the pines: dark against the snow ---------- */
+  function deer(cx, cz, rot, { graze = false, stag = false } = {}) {
+    const { box } = model(cx, cz, rot); // built along +x, 2 wide (z 0..1)
+    box(0, 0, 0, 1, 2, 1, C.deer); box(4, 0, 0, 5, 2, 1, C.deer);    // legs, front and back pairs
+    box(0, 3, 0, 5, 5, 1, C.deer);                                   // body
+    box(-1, 4, 0, -1, 5, 1, C.cream); box(0, 4, 0, 0, 5, 1, C.cream); // pale rump patch, 2x2: breaks up the dark shape
+    if (graze) { box(6, 1, 0, 7, 4, 1, C.deer); box(7, 0, 0, 8, 1, 1, C.deer2); } // neck down, head to the snow
+    else {
+      box(5, 6, 0, 6, 7, 1, C.deer); box(6, 8, 0, 8, 9, 1, C.deer2); // neck up, head
+      if (stag) { box(6, 10, -1, 7, 10, 2, C.deer2); box(6, 11, -1, 7, 11, -1, C.deer2); box(6, 11, 2, 7, 11, 2, C.deer2); }
+    }
+  }
+  // a staggered line, each a step further forward, so they overlap little on screen
+  deer(-12, 23, 0, { graze: true });
+  deer(-1, 26, 0, { stag: true });
+  deer(9, 29, 0);
 
   world.add(stat.mesh());
 
@@ -328,7 +435,41 @@ export function buildVillage(world) {
   const bulbMat = new THREE.MeshBasicMaterial({ color: DARK.clone() });
   const bulbs = instanced(new THREE.BoxGeometry(2, 2, 2), bulbMat, bulbM);
   bulbs.instanceColor = null; // one colour for all lamp bulbs
-  for (const m of [windows, pools, lampPools, fairy, bulbs]) world.add(m);
+  const clock = instanced(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial(), clockM);
+  for (const m of [windows, pools, lampPools, fairy, bulbs, clock]) world.add(m);
+
+  /* ---------- hills: a low-contrast backdrop behind the island, outside the tile ---------- */
+  // A ridge 8 units thick along the two back sides, just beyond the track (x or z = -62..-55).
+  // Its height is worked out from a target outline on screen: low behind the church (straight up from
+  // the middle) so the spire stands clear against the sky, rising toward the sides of the frame.
+  // Coarse 2x2x2 voxels; unlit, coloured from the sky each frame so they never compete with the village.
+  {
+    const hv = new Vox(), CS = 2, LOW = 28; // LOW: outline height on screen behind the church (spire starts ~37)
+    const outline = sx => {
+      let f = LOW;
+      for (const [c, w, top] of [[-16, 12, 34], [16, 12, 34], [-36, 20, 45], [36, 20, 45], [-64, 22, 53], [64, 22, 53], [-92, 22, 50], [92, 22, 50]]) {
+        const d = Math.abs(sx - c) / w;
+        if (d < 1) f = Math.max(f, LOW + (top - LOW) * (0.5 + 0.5 * Math.cos(d * Math.PI)));
+      }
+      return f;
+    };
+    // world height whose top appears at screen height f (camera: 30 degrees up, 45 degrees round)
+    const heightFor = (x, z, f) => 7 + (f + (x + z) * 0.3536) / 0.866;
+    for (let a = -31; a <= -28; a++) for (let b = -27; b <= 60; b++) {
+      for (const [i, j] of [[a, b], [b, a]]) { // back-left ridge (along z), back-right ridge (along x)
+        if (i > -28 && j > -28) continue;
+        const x = i * CS + 1, z = j * CS + 1, sx = (x - z) * 0.7071;
+        if (Math.abs(sx) > 100) continue;
+        const top = Math.round(heightFor(x, z, outline(sx)) / CS);
+        for (let y = -6; y <= top; y++) hv.set(i, y, j, y === top ? 0xf0f0f0 : 0xdcdfe6);
+      }
+    }
+    var hillMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+    const hm = hv.mesh(hillMat);
+    hm.scale.setScalar(CS);
+    hm.castShadow = hm.receiveShadow = false;
+    world.add(hm);
+  }
   const winLevel = new Float32Array(winM.length), winDelay = winLevel.map((_, i) => (i * 0.618) % 1);
 
   /* ---------- steam train: locomotive and 3 carriages, one instanced mesh for the carriages ---------- */
@@ -414,7 +555,8 @@ export function buildVillage(world) {
     // test hooks: put the train at a fraction of the loop; hide smoke so screenshots are repeatable
     setTrain(f) { trainS = f * LOOP; placeTrain(); },
     calm(on) { smoke.visible = !on; },
-    update(t, dt) {
+    update(t, dt, sky, night) {
+      hillMat.color.copy(sky).lerp(HILL, 0.2 - 0.188 * night); // a little lighter than the sky; barely, at night
       elapsed += dt;
       // windows switch on one by one at dusk, off one by one after dawn
       for (let i = 0; i < winLevel.length; i++) {
@@ -439,12 +581,15 @@ export function buildVillage(world) {
       lampOn += ((lampWanted ? 1 : 0) - lampOn) * Math.min(1, dt * 4);
       for (let i = 0; i < fairyD.length; i++) {
         const twinkle = 0.75 + 0.25 * Math.sin(elapsed * 1.7 + fairyD[i] * 2.1);
-        fairy.setColorAt(i, col.copy(DARK).lerp(FAIRY[fairyD[i] % 4], Math.max(0.25, lampOn * twinkle)));
+        fairy.setColorAt(i, col.copy(DARK).lerp(FAIRY[fairyD[i] % FAIRY.length], Math.max(0.25, lampOn * twinkle)));
       }
       fairy.instanceColor.needsUpdate = true;
       bulbMat.color.copy(GLASS).lerp(LAMP, lampOn); // pale glass by day, so the head reads apart from the post
       lampPoolMat.color.setScalar(lampOn * 0.45);
       for (const l of lampLights) l.intensity = lampOn * l.userData.power;
+      for (let i = 0; i < clockM.length; i++) // clock faces lit pale; belfry openings a dim warm glow
+        clock.setColorAt(i, i < 2 ? col.copy(CLOCK_DAY).lerp(CLOCK_NIGHT, lampOn) : col.copy(DARK).lerp(WARM, lampOn * 0.6));
+      clock.instanceColor.needsUpdate = true;
       glassMat.color.copy(DARK).lerp(WARM, lampOn);
 
       trainS = (trainS + SPEED * dt) % LOOP;
