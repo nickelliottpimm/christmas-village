@@ -74,5 +74,5 @@ export const C = {
   timber: 0x5b3523, timber2: 0x7a4a2c,
   roofRed: 0x8f2f2c, roofGreen: 0x3d5a4a, roofBrown: 0x6b4a3a,
   door: 0x2f5a46, pine: 0x1f4a3c, pine2: 0x2b5c46, trunk: 0x4a2f22,
-  iron: 0x23232c, red: 0xb5302f, gold: 0xe0a93a,
+  iron: 0x23232c, post: 0x3b3f50, red: 0xb5302f, gold: 0xe0a93a, carrot: 0xe0782f,
 };

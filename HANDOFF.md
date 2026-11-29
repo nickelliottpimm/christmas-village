@@ -1,42 +1,76 @@
 # Handoff
 
-Branch: `claude/awesome-mendel-8cir66` (pushed, **not merged to main**). `main` has only the repo move.
+Branch: `claude/awesome-mendel-8cir66` (pushed, **not merged to main**, as asked). `main` still has only the repo move.
 
-## What changed
-- **Repo moved to the root** and merged to `main`: `christmas-village-repo/` is gone, its README replaced the old root one. Build output (`node_modules/`, `dist/`) is git-ignored.
-- **Code split** into `src/vox.js` (mesher, palette, seeded random), `src/village.js` (the world), `src/main.js` (renderer, sky, weather, loop, controls). The look-test code was moved, not rewritten: same mesher, palette, sky keyframes, snow, window switch-on, fairy lights, pines, snowman, lamp idea.
-- **Zoom by URL:** `?zoom=2` (default, FRAME_W 160, 2 px per world unit) and `?zoom=3` (FRAME_W ~107, ~3 px). Key Z (or the Z button) switches and keeps the time of day. Same models for both.
-- **Bigger tile:** 96x96 voxels (was 48x48). Shadow frustum, shadow map (2048), sun distance, stars and snow area were scaled to match.
-- **Square plus 3 houses:** a cleared square (x,z -14..13, no well or fountain, centre kept free for the big tree) and three houses on the back sides, two facing +z and one facing +x, with different walls, roofs and sizes. Each has a chimney with smoke, a door with step and wreath, windows, snow banked at the base and a lane to the square. The first house has fairy lights. Also 7 pines, a small snowman and 2 lamp posts.
-- **Facade rule applied:** nothing on a facade is under 2 voxels wide. No window frames or mullions (3x3 bare panes), 3-wide doors, 2x2 wreath, 2x2 corner posts, roof steps 2 high x 2 deep, 2x2 ground patches.
-- **Lights:** windows are emissive with a stepped warm glow on the snow in front (no light per window). Real point lights: 2 (the lamp posts). Houses get a faint warm emissive at night, driven by their own windows.
-- **Reserved zones** (comment at the top of `village.js`): plaza, church in the far corner, train ring at max(|x|,|z|) 40..46.
-- `SCOPE.md`: decisions recorded, scale marked "to be decided on the CRT". `CLAUDE.md`: this handback rule, Z key, file map.
+This session: review and tidy-up of step 1 after zoom 2 was chosen on the CRT. No new village features.
 
-## How to view it on the CRT
-Not on Vercel yet: the work is on the branch, not `main`.
-1. `git checkout claude/awesome-mendel-8cir66 && npm install && npm run build`
-2. Open `dist/index.html?zoom=2`, then `dist/index.html?zoom=3` (or press Z), in a browser on the CRT. `?time=0.9` opens at night, `?time=0.74` at dusk. Keys: B black and white, O safe area, F fullscreen.
-3. If you merge to `main` and Vercel deploys it, the same query strings work on your Vercel URL (I can't see that URL).
+## Screenshots (`handoff/`, all zoom 2, 3x the 320x240 base)
+- `day.png`, `dusk.png`, `night.png`, `bw-day.png`, `bw-night.png`: step 1 as built.
+- `safe.png`: the safe-area guide on. The whole tile is inside it.
+- `plan-day.png`, `plan-night.png`, `plan-bw-night.png`: `?plan=1` with all 8 house slots filled, a church block, the track ring and test train cars at its three outer corners. These are stand-ins for checking fit, not designs.
+
+## 1. Foundation review: found, fixed, measured
+
+Measured in headless Chromium with software GL (`tools/soak.js`). Draw calls, triangles and memory are real numbers. Frame times are not: the software renderer says nothing about a TV's GPU.
+
+| | Before | After |
+|---|---|---|
+| Draw calls, frame with shadow pass | 72 | 15 |
+| Draw calls, other frames | 72 (shadows every frame) | 11 |
+| Draw calls, 8 houses + church + track (`?plan=1`) | ~150 (estimated: ~16 per house) | 25 |
+| Shadow map | 2048, redrawn every frame | 1024, redrawn every 15 frames (0.5 s) |
+| Triangles (both passes) | 123k | 105k |
+| Point lights | 2 | 2 |
+| JS per simulation step | 0.042 ms | 0.027 ms |
+| Heap after 2 simulated hours | (30 min: 9.7 → 10.0 MB) | 8.85 → 8.98 MB, flat for the last 20 min |
+| Geometries / textures / shaders | constant | constant (11 / 3 / 8) |
+
+Fixed:
+- **Draw calls grew with every object.** Every window pane, glow pool, fairy bulb, pine, lamp part and smoke puff was its own mesh, so the full village would have reached a few hundred calls a frame. Now all static scenery (ground, streets, pines, lamp posts, snowman) is one mesh, each house is one mesh (it needs its own night glow), and windows, pools, fairy bulbs, lamp bulbs and all smoke are one instanced mesh each. Smoke keeps its per-puff fade through a small shader addition.
+- **Shadow cost.** The 2048 map was 4x the pixels needed (the 1024 map is still ~3 texels per screen pixel) and was redrawn every frame although the sun barely moves. Shadows now update every half second. Side effect: anything that moves fast should not rely on cast shadows (noted in SCOPE for the train). With T (fast time) on, shadows visibly step.
+- **Per-frame garbage.** A closure was allocated per house per frame; replaced with plain loops. Nothing else allocates per frame.
+- **Lost GL context.** TV browsers can drop the GL context after hours. The page now reloads itself if that happens. Everything is generated in code, so a reload is safe.
+
+Can't measure here:
+- Real frame rate and GPU load on the TV or any weak device.
+- Real overnight memory. The soak is 2 simulated hours run fast in one page; it can't see driver-side or GPU memory. The SCOPE overnight test on real hardware is still needed.
+- 50 Hz displays: the 30 fps cap gives 25 fps there. Fine for this scene, but not tested.
+
+## 2. Zoom and layout
+- **Zoom 2 is the default.** The Z key and button are gone. `?zoom=3` still works for close inspection only; it crops the new layout.
+- **Re-planned to fit the safe area.** The tile shrank from 96 to 88 voxels, so the whole floating island sits inside the 80% safe area. Checked by projecting the extremes (tile corners, track corners with a car, church spire) and in `safe.png` and `plan-*.png`.
+- Layout: square in the middle, streets along its two back sides, two rows of house slots behind the streets facing the square, church in the far corner (spire can go to ~35 high), train ring at 37..41 around everything. Low things only in front of the square, so nothing hides the market. Details are in SCOPE.md and at the top of `src/village.js`.
+- **How many houses fit: 8**, but only as terraces with 1-2 voxel gaps (see `plan-day.png`). **6** if you want space between houses. The three built houses moved into slots R2, R3 and L2.
+
+## 3. Visual fixes
+- **Less falling snow:** 1000 to 500 flakes, half the previous density.
+- **Lamp posts:** now a slim 2x2 column with a 2x2 glowing head and small cap (was a 4x4 lantern, two plates). By day the glass is pale grey, so the head reads apart from the post.
+- **Fairy lights:** 1-voxel bulbs every 3 voxels (were 2x2x2 every 4). A 1-voxel cube is ~2.8 px across, so still within the 2 px rule.
+- **Snowman:** two rounded balls (7 and 5 wide), 3x3 head, red scarf with a hanging end, black hat, carrot nose on the face the camera sees. Moved to the front-left, clear of the square and of a pine that was hiding it.
+- **Houses vs snow at night in B&W:** the moon now stands nearly overhead and is stronger, and the night fill light from below is much darker. Snow gets full light, walls only glancing light. Measured in `bw-night.png`: walls ~48-58 grey levels, snow ~78-93 (it was ~50-58 against ~70-80). Roof eaves are now left bare in the roof colour so the roof edge reads against the snow by day too.
+
+## Left alone
+- **Point lights (2).** Fine now. Each extra one costs every lit pixel, so keep the market and stable to one or two more at most.
+- **Triangles (~52k per pass).** The mesher removes hidden faces but doesn't merge them, because corner shading is baked per vertex. Fine at this size.
+- **Snow buffer upload every frame** (500 points). Small.
+- **Sun jump at dawn and dusk.** The light switches from the sun arc to the fixed moon at t 0.25 and 0.76 (as in the look test). With the moon now overhead, shadows change direction more at that moment. It happens in twilight with weak light, but you may notice it on the CRT.
+- **House emissive** is one material per house (one draw call each). Merging houses into one mesh would need a per-vertex house index; not worth it for 8.
 
 ## Checked
-- `npm run build` works from the root. No console errors at either zoom.
-- Rendered in headless Chromium (software GL) at 960x720, which is exactly 3x the 320x240 base: day, dusk, night, black and white (day and night) and the safe-area guide, at both zooms. Screenshots are in `handoff/` (`day-2px.png`, `night-3px.png`, `bw-night-2px.png`, `safe-2px.png` and so on).
-- Square and 3 houses show at both zooms. At zoom 3 the tile edges are cropped and the village stays in view.
-- All village content sits inside the safe-area guide at zoom 2; only the left and right tile corners poke outside it.
+- `npm run build` works. No console errors at day, dusk, night, `?plan=1`, `?zoom=3`, `?time=0.9`, a 1920x1080 viewport, or with every key pressed.
+- Screenshots above at zoom 2: day, dusk, night, B&W day and night, safe area, plan view.
 
 ## Not checked
-- **Nothing was looked at on a real CRT.** These are 3x enlargements of a 320x240 render, so they are close but not the same as the TV.
-- No timing or memory measurements. The software renderer says nothing about real frame rate, and there was no long run. Cost to watch: 2048 shadow map, ~1000 flakes, 3 smoke columns.
-- Black and white: the houses read against the snow by day. At night they are close to the snow in brightness and mostly show through their lit windows and the glow on the snow. By day the first house's windows are close to its wall in brightness.
-- Pixel measurements of "nothing thinner than 2 px". At zoom 2 the top face of a roof step and a 1-voxel-high ledge are about 1.4 to 1.7 px; I kept every horizontal detail at 2+ voxels but did not remove those.
-- Dusk was only looked at at one time of day (t 0.745).
+- Nothing in this session was seen on the CRT.
+- Real-hardware frame rate, GPU memory, overnight run.
+- Dusk only at one moment (t 0.745).
+- The plan view's stand-in houses, church block and train cars are only for fit; they were not judged for looks.
 
 ## Questions for you
-1. After the CRT comparison, which zoom (2 or 3)? That decides house size, and so how many houses fit.
-2. At zoom 2 the houses are about 37 px wide on the 320 base. Too small? If so, the alternative is zoom 3 with 6 houses, or zoom 2 with bigger houses and fewer.
-3. Lamp posts read as black crosses by day. Fine, or lighter iron / shorter?
-4. May I merge this branch into `main` so Vercel shows it, or do you want to compare locally first?
+1. Houses: 8 as terraces, or 6 with gaps? That decides the slot widths before step 2.
+2. On the CRT, is the night now bright enough? The snow is brighter than in the look test (stronger, higher moon); the colours are unchanged.
+3. OK to merge this branch into `main` once you've looked?
 
-## Next (step 2, after the scale decision)
-More houses and the church in the far corner, street lights on the lanes, the train loop on the reserved ring, then the market stalls and big tree.
+## Tools
+- `NODE_PATH=$(npm root -g) node tools/shots.js . handoff`: these screenshots (after `npm run build`).
+- `NODE_PATH=$(npm root -g) node tools/soak.js . 120`: draw calls, memory and a 120-minute simulated run.

@@ -3,8 +3,8 @@ import { rnd } from './vox.js';
 import { buildVillage } from './village.js';
 
 const q = new URLSearchParams(location.search);
-// ?zoom=2 (default): 2 px per world unit, FRAME_W 160.  ?zoom=3: 3 px per unit, FRAME_W ~107.
-// Same models either way; at zoom 3 the edges of the tile are cropped.
+// Zoom 2 (2 px per world unit, FRAME_W 160) was chosen on the CRT. ?zoom=3 is kept only for
+// looking at detail close up: the layout is planned for zoom 2 and is cropped at zoom 3.
 const ZOOM = q.get('zoom') === '3' ? 3 : 2;
 
 /* ---------- renderer: low-res, integer-scaled ---------- */
@@ -13,6 +13,10 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDra
 renderer.setPixelRatio(1);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.BasicShadowMap;
+renderer.shadowMap.autoUpdate = false; // redrawn every SHADOW_EVERY frames: the sun moves slowly
+const SHADOW_EVERY = 15;
+// a TV browser can drop the GL context after hours; everything is generated in code, so just reload
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); setTimeout(() => location.reload(), 1000); });
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color();
@@ -42,15 +46,16 @@ resize();
 /* ---------- the village ---------- */
 const world = new THREE.Group();
 scene.add(world);
-const village = buildVillage(world);
+const village = buildVillage(world, { plan: q.has('plan') });
 
 /* ---------- lights ---------- */
 const hemi = new THREE.HemisphereLight(0xffffff, 0x334466, 1);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -75, right: 75, top: 75, bottom: -75, near: 1, far: 420 });
+// 1024 over 140 units is ~7 texels per unit, against 2 screen px per unit: enough for hard voxel shadows
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 420 });
 sun.shadow.bias = -0.0008;
 sun.shadow.normalBias = 0.6;
 scene.add(sun);
@@ -58,15 +63,16 @@ scene.add(sun);
 /* ---------- sky keyframes (t: 0 midnight, 0.5 noon) ---------- */
 const KEYS = [
   // t, sky, sun colour, sun power, hemi sky, hemi ground, hemi power
-  [0.00, 0x0b1230, 0x8fa8ff, 0.55, 0x6377c0, 0x1c2242, 0.80],
-  [0.22, 0x131b40, 0x8fa8ff, 0.45, 0x6377c0, 0x1c2242, 0.80],
+  // Night hemi ground is very dark: it lights walls but not the flat snow, so houses stay darker than snow in B&W.
+  [0.00, 0x0b1230, 0x8fa8ff, 0.95, 0x6377c0, 0x0b0d20, 0.80],
+  [0.22, 0x131b40, 0x8fa8ff, 0.85, 0x6377c0, 0x0b0d20, 0.80],
   [0.28, 0xd98a8a, 0xffb07a, 1.10, 0xe8c0c8, 0x4a4a70, 1.00],
   [0.36, 0x8fbbe6, 0xfff0dc, 1.80, 0xcfe4ff, 0x6a6f8c, 1.15],
   [0.64, 0x86b0e0, 0xfff0dc, 1.80, 0xcfe4ff, 0x6a6f8c, 1.15],
   [0.72, 0xd9785f, 0xff8f4f, 1.35, 0xd9a0b0, 0x45406a, 0.95],
-  [0.78, 0x332a5e, 0x9a90e0, 0.55, 0x7a74b8, 0x262648, 0.85],
-  [0.84, 0x0b1230, 0x8fa8ff, 0.55, 0x6377c0, 0x1c2242, 0.80],
-  [1.00, 0x0b1230, 0x8fa8ff, 0.55, 0x6377c0, 0x1c2242, 0.80],
+  [0.78, 0x332a5e, 0x9a90e0, 0.55, 0x7a74b8, 0x16163a, 0.85],
+  [0.84, 0x0b1230, 0x8fa8ff, 0.95, 0x6377c0, 0x0b0d20, 0.80],
+  [1.00, 0x0b1230, 0x8fa8ff, 0.95, 0x6377c0, 0x0b0d20, 0.80],
 ];
 const ca = new THREE.Color(), cb = new THREE.Color();
 const mix = (out, a, b, k) => out.copy(ca.set(a)).lerp(cb.set(b), k);
@@ -85,7 +91,10 @@ function applySky(t) {
   const p = day ? (t - 0.25) / 0.51 : 0.4;
   const ang = Math.PI * (0.08 + 0.84 * p);
   const S = 1.7; // far away, so the bigger tile stays inside the shadow frustum
-  sun.position.set((Math.cos(ang) * -60 + 25) * S, (Math.sin(ang) * 70 + 8) * S, 55 * S);
+  // the moon stands nearly overhead: full light on the snow, glancing light on walls,
+  // so houses stay darker than the snow in black and white
+  if (day) sun.position.set((Math.cos(ang) * -60 + 25) * S, (Math.sin(ang) * 70 + 8) * S, 55 * S);
+  else sun.position.set(12 * S, 95 * S, 22 * S);
 }
 
 /* ---------- stars ---------- */
@@ -108,7 +117,7 @@ const starMat = new THREE.PointsMaterial({ color: 0xdfe6ff, size: 2, sizeAttenua
 scene.add(new THREE.Points(starGeo, starMat));
 
 /* ---------- falling snow ---------- */
-const FLAKES = 1000, TOP = 100, SPAN = 150;
+const FLAKES = 500, TOP = 100, SPAN = 150;
 const flakePos = new Float32Array(FLAKES * 3);
 const flakes = Array.from({ length: FLAKES }, () => ({
   x: (Math.random() - 0.5) * SPAN, y: Math.random() * TOP, z: (Math.random() - 0.5) * SPAN,
@@ -157,41 +166,37 @@ function step(dt) {
 }
 
 /* ---------- loop, capped at 30fps ---------- */
-let last = performance.now();
+let last = performance.now(), frames = 0;
+function render() {
+  if (frames++ % SHADOW_EVERY === 0) renderer.shadowMap.needsUpdate = true;
+  renderer.render(scene, camera);
+}
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = (now - last) / 1000;
   if (dt < 1 / 31) return;
   last = now;
   step(Math.min(dt, 0.1));
-  renderer.render(scene, camera);
+  render();
 }
 for (let i = 0; i < 90; i++) step(1 / 30); // settle lights before first frame
 requestAnimationFrame(frame);
 
 /* ---------- controls ---------- */
 const guide = document.getElementById('guide');
-const zoomBtn = document.querySelector('[data-act="zoom"]');
-if (zoomBtn) zoomBtn.textContent = `Z: zoom (now ${ZOOM}px)`;
 const actions = {
   fast: () => { fast = !fast; },
   jump: () => { t = t > 0.3 && t < 0.7 ? 0.9 : 0.5; },
   snow: () => { snowing = !snowing; snowTimer = 90; },
   bw: () => { canvas.classList.toggle('bw'); },
   safe: () => { guide.hidden = !guide.hidden; },
-  zoom: () => { // reload at the other zoom, keeping the time of day
-    const u = new URL(location.href);
-    u.searchParams.set('zoom', ZOOM === 2 ? '3' : '2');
-    u.searchParams.set('time', t.toFixed(3));
-    location.href = u.href;
-  },
   full: () => {
     const el = document.documentElement;
     if (document.fullscreenElement) document.exitFullscreen();
     else el.requestFullscreen?.().catch(() => {});
   },
 };
-const keymap = { t: 'fast', n: 'jump', s: 'snow', b: 'bw', o: 'safe', f: 'full', z: 'zoom' };
+const keymap = { t: 'fast', n: 'jump', s: 'snow', b: 'bw', o: 'safe', f: 'full' };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const a = keymap[e.key.toLowerCase()];
@@ -214,4 +219,28 @@ const keepAwake = () => navigator.wakeLock?.request('screen').catch(() => {});
 keepAwake();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
 
-window.__village = { set: v => { t = v; for (let i = 0; i < 90; i++) step(1 / 30); t = v; renderer.render(scene, camera); } };
+/* ---------- test hooks (used by the screenshot and soak scripts) ---------- */
+window.__village = {
+  set: v => { t = v; for (let i = 0; i < 90; i++) step(1 / 30); t = v; renderer.shadowMap.needsUpdate = true; renderer.render(scene, camera); },
+  // draw calls etc. for one frame, shadow pass included
+  info: () => {
+    renderer.render(scene, camera);
+    const plain = renderer.info.render.calls; // a frame without the shadow pass
+    renderer.shadowMap.needsUpdate = true;
+    renderer.render(scene, camera);
+    const r = renderer.info;
+    let lights = 0; scene.traverse(o => { if (o.isPointLight) lights++; });
+    return { calls: r.render.calls, callsNoShadow: plain, triangles: r.render.triangles, points: r.render.points,
+      geometries: r.memory.geometries, textures: r.memory.textures, programs: r.programs.length, pointLights: lights };
+  },
+  // run `seconds` of simulated time at 30 steps a second, rendering every `every` steps; returns ms per step and render
+  soak: (seconds, every = 30) => {
+    let sMs = 0, rMs = 0, renders = 0;
+    const n = Math.round(seconds * 30);
+    for (let i = 0; i < n; i++) {
+      let a = performance.now(); step(1 / 30); sMs += performance.now() - a;
+      if (i % every === 0) { a = performance.now(); render(); rMs += performance.now() - a; renders++; }
+    }
+    return { stepMs: sMs / n, renderMs: rMs / renders, t };
+  },
+};

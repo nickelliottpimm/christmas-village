@@ -15,7 +15,9 @@ Read SCOPE.md before planning or building.
 
 ## Working
 - Code is in `src/`. `npm install && npm run build`, then check day, dusk and night.
-- Keys: N day/night, T fast time, S snow, B black and white, O safe area, F fullscreen, Z zoom. `?time=0.9` opens at night. `?zoom=2` (default) or `?zoom=3` sets the scale (see SCOPE.md).
+- Keys: N day/night, T fast time, S snow, B black and white, O safe area, F fullscreen. `?time=0.9` opens at night. `?plan=1` shows the full planned layout. `?zoom=3` is for close inspection only; zoom 2 is the design scale (see SCOPE.md).
+- Keep the draw-call budget in SCOPE.md: static scenery into the one static mesh, repeated lights as instanced meshes.
+- `tools/shots.js` makes the handoff screenshots, `tools/soak.js` measures draw calls and a simulated long run. Both use the preinstalled Playwright: `NODE_PATH=$(npm root -g) node tools/shots.js . handoff`.
 - Files: `src/vox.js` mesher and palette, `src/village.js` the world, `src/main.js` renderer, sky, weather, loop, controls.
 - Record decisions in SCOPE.md.
 
