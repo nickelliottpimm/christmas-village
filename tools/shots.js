@@ -33,6 +33,7 @@ const path = require('path');
   const info = await shoot('', { width: 960, height: 720 }, [
     ['day', 0.5, 'halt'], ['dusk', 0.745, 0.35], ['night', 0.92, 'halt'],
     ['bw-day', 0.5, 'halt', 1], ['bw-night', 0.92, 'halt', 1], ['safe', 0.5, 'halt', 0, 1],
+    ['halt-empty-day', 0.5, 'none'], ['halt-empty-night', 0.92, 'none'],
   ]);
   await shoot('', { width: 1280, height: 720 }, [['wide-16x9-day', 0.5, 'halt'], ['wide-16x9-night', 0.92, 'halt']]);
   await shoot('?crt=1', { width: 1280, height: 720 }, [['crt-1280x720', 0.92, 'halt', 0, 1]]);

@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { Vox, C, rnd, hash } from './vox.js';
 
 /*
-  Open-landscape layout (blockout). Scale: zoom 2, 1 voxel = 2 px. The camera is fixed at 30 degrees up and
+  Open-landscape layout, stage 2. Scale: zoom 2, 1 voxel = 2 px. The camera is fixed at 30 degrees up and
   45 degrees round, so a one-voxel wall face is only ~1.4 px wide: facade details are at least 2 voxels wide.
 
   Everything is placed by where it should appear on screen. Screen units: the 4:3 frame is 160 x 120,
@@ -11,16 +11,17 @@ import { Vox, C, rnd, hash } from './vox.js';
   that appears there. A screen-horizontal line on the ground is a world diagonal (x - z changes, x + z fixed),
   so the railway runs along one and the train is seen side-on.
 
-    SKY      top ~20%: ground ends at sy 35, edged by a distant treeline (lower behind the church spire)
-    LEFT     pine forest, sx < ~-50, running on past the frame edge; deer at its edge; one cabin in a clearing
-    MIDDLE   town: church (spire clear against the sky), 4 houses, market square with room round it
-    RIGHT    open rural ground: frozen stream, the stable on its own low rise, a lone farmhouse, fences, a few trees
-    LOWER    railway edge to edge at sy -37, flat; small halt left of centre; bridge over the stream;
-             the road crosses it on the level. Market square stays well above the train.
+    NO SKY   snow ground fills the whole screen, past every edge; a few trees across the top
+    LEFT     pine forest, thinner with a ragged edge, past the frame edge; deer at its edge; a cabin in an opening
+    MIDDLE   town: church (spire against the snow), 4 houses, market square with room round it
+    RIGHT    the stable on its own broad rise, a farmhouse, fenced field, a few trees;
+             the frozen stream at the right edge of the safe area (sx ~57)
+    LOWER    railway edge to edge at sy -37, flat; halt right of centre with a low platform on the near side;
+             girder bridge over the stream; level crossing where the road meets it
 
-  Draw calls are kept flat: the ground is one mesh, all other static voxels one mesh, each house one mesh
-  (its own night glow), track parts one mesh, and windows, pools, bulbs, smoke, sleepers and each of the
-  3 forest tree shapes one instanced mesh each.
+  Draw calls are kept flat: the ground is one mesh, other static voxels one mesh, the market tree one mesh,
+  each house one mesh (its own night glow), track parts one mesh, and windows, glows, bulbs, smoke, sleepers
+  and each of the 4 forest tree shapes one instanced mesh each.
 */
 
 // screen <-> world (ground at height y). sy = (y - 7) * 0.866 - (x + z) * 0.3536 ; sx = (x - z) * 0.7071
@@ -31,22 +32,24 @@ export function G(sx, sy, y = 0) {
 }
 const screenOf = (x, z, y = 0) => [(x - z) * SXK, (y - 7) * CY - (x + z) * K];
 
-const HORIZON = 35, TRACK_SY = -37;
+const TRACK_SY = -37;
 const UT = ((0 - 7) * CY - TRACK_SY) / K; // x + z along the track centre line
 const DIR = new THREE.Vector3(1, 0, -1).normalize(), ACROSS = new THREE.Vector3(1, 0, 1).normalize();
 // point on the track: `a` along it (equal to screen sx), `c` across it (+ toward the camera), height y
 const trackPt = (a, c = 0, y = 0) => new THREE.Vector3(UT / 2, y, UT / 2).addScaledVector(DIR, a).addScaledVector(ACROSS, c);
-const HALT_A = -34, CROSSING_A = -12, BRIDGE_A = 26;
+const nearTrack = (x, z, m) => Math.abs(x + z - UT) * 0.7071 < m; // within m units of the track centre line
+const HALT_A = 15, CROSSING_A = -12, BRIDGE_A = 57;
 
 const DARK = new THREE.Color(0x27344d), GLASS = new THREE.Color(0x8792ab), WARM = new THREE.Color(0xffb44a), LAMP = new THREE.Color(0xffd27a);
 const FAIRY = [0xff4b3e, 0xffc23d, 0x5ee07a, 0x5aa8ff, 0xfff0c8].map(c => new THREE.Color(c));
 const CLOCK_DAY = new THREE.Color(0xd9c27a), CLOCK_NIGHT = new THREE.Color(0xfff2c8);
-const FAR_TREES = new THREE.Color(0x3c5466), BLACK = new THREE.Color(0x000000);
+const STABLE_DAY = new THREE.Color(C.timber2), STABLE_NIGHT = new THREE.Color(0xffa64a);
 
 // polylines in screen units, turned into world points
 const toWorld = pts => pts.map(([sx, sy]) => G(sx, sy));
-const STREAM = toWorld([[30, 38], [36, 24], [28, 10], [36, -6], [30, -24], [BRIDGE_A, TRACK_SY], [32, -50], [26, -70]]);
-const ROAD = toWorld([[-4, 14], [-2, 4], [-10, -16], [-12, -28], [CROSSING_A, TRACK_SY], [-18, -48], [-24, -70]]);
+// the stream keeps to the right edge of the safe area (it is ~7 screen units wide)
+const STREAM = toWorld([[57, 70], [59, 50], [55, 32], [59, 14], [55, -4], [59, -20], [57, -30], [BRIDGE_A, TRACK_SY], [55, -50], [58, -75]]);
+const ROAD = toWorld([[-4, 14], [-2, 4], [-10, -16], [-12, -28], [CROSSING_A, TRACK_SY], [-18, -48], [-24, -75]]);
 function segDist(px, pz, pts) {
   let best = Infinity;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -57,11 +60,14 @@ function segDist(px, pz, pts) {
   return best;
 }
 
-// stepped glow on the snow (hard edged, no real light needed)
-function poolTexture() {
+// stepped glow textures (hard edged, no real light needed). shape: 'disc' round pool;
+// 'spill' half-disc whose bright edge sits against a wall (last row); 'wall' bright at the top, fading down
+function glowTexture(shape) {
   const n = 16, data = new Uint8Array(n * n * 4);
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const d = Math.hypot(x - 7.5, y - 7.5) / 8;
+    const d = shape === 'disc' ? Math.hypot(x - 7.5, y - 7.5) / 8
+      : shape === 'spill' ? Math.hypot((x - 7.5) / 8, (n - 0.5 - y) / n)
+      : (n - 0.5 - y) / n * 0.95 + Math.abs(x - 7.5) / 40;
     const a = d < 0.45 ? 1 : d < 0.75 ? 0.55 : d < 1 ? 0.25 : 0;
     data.set([255, 168, 70, Math.round(a * 255)], (y * n + x) * 4);
   }
@@ -104,11 +110,13 @@ function treeGeometry(tiers) {
   }
   return mergeGeometries(parts);
 }
+const TREE_TIERS = [3, 4, 5, 6], TREE_H = TREE_TIERS.map(t => 4 + 3 * t); // shapes and their heights
 
 export function buildVillage(world) {
-  const stat = new Vox(); // all static voxel scenery except the ground
-  const winM = [], clockM = [], poolM = [], fairyM = [], fairyD = [], bulbM = [], lampPoolM = [], chimneys = [], houses = [];
-  const treeM = [[], [], []]; // instanced forest trees, by shape
+  const stat = new Vox(); // static voxel scenery except the ground and the market tree
+  const winM = [], spillM = [], poolM = [], fairyM = [], fairyD = [], bulbM = [], lampPoolM = [], chimneys = [], houses = [];
+  const glowM = [], glowKind = []; // flat lit faces: 0 clock face, 1 belfry, 2 stable back wall
+  const treeM = TREE_TIERS.map(() => []);
   const lampLights = [];
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3();
   const UP = new THREE.Vector3(0, 1, 0);
@@ -125,85 +133,70 @@ export function buildVillage(world) {
   /* ---------- places, from screen positions ---------- */
   const [PX, PZ] = G(0, -6).map(v => v & ~1);   // market square centre (even, to sit on ground cells)
   const [CHX, CHZ] = G(-6, 18);                 // church (nave centre)
-  const [STX, STZ] = G(42, -12);                // stable rise
-  const RISES = [[STX, STZ, 15], [...G(66, 4), 12], [...G(-30, 26), 10], [...G(56, -30), 9]];
+  const [STX, STZ] = G(34, -10);                // stable, on its rise
+  const CABIN = [-56, 14];                      // forest cabin (screen)
+  // deer at the forest edge, above the track (bases at sy >= -20), well apart from each other and the houses
+  const DEER = [[-46, -2, 0, { stag: true }], [-39, -12, 0, { graze: true }], [-54, -22, 2, {}]];
+  // broad, gentle rises: [x, z, radius, height]; flat on top over the inner 45%
+  const RISES = [[STX, STZ, 24, 4], [...G(24, 46), 26, 3], [...G(-34, 44), 22, 3], [...G(26, -58), 24, 3]];
 
-  /* ---------- ground: one coarse heightfield (2x2x2 voxels), past every screen edge ---------- */
-  const CS = 2, top = new Map(), key = (i, j) => i * 4096 + j;
-  const colorAt = new Map();
-  for (let i = -160; i <= 160; i++) for (let j = -160; j <= 160; j++) {
+  /* ---------- ground: one heightfield of 2x1x2 voxels, past every screen edge (no sky) ---------- */
+  const CS = 2, top = new Map(), colorAt = new Map(), key = (i, j) => i * 4096 + j;
+  for (let i = -120; i <= 130; i++) for (let j = -120; j <= 130; j++) {
     const x = i * CS + 1, z = j * CS + 1, u = x + z, v = x - z;
-    if (u < -124 || u > 250 || Math.abs(v) > 230) continue; // past the horizon / bottom / sides (21:9 safe)
+    if (u < -210 || u > 260 || Math.abs(v) > 240) continue; // past the top, bottom and sides (21:9 safe)
     let t = -1, col = hash(i, j) < 0.14 ? C.snow2 : C.snow;
-    for (const [rx, rz, r] of RISES) {
+    if (!nearTrack(x, z, 9)) for (const [rx, rz, r, h] of RISES) {
       const d = Math.hypot(x - rx, z - rz) / r;
-      if (d < 1) t = Math.max(t, d < 0.55 ? 1 : 0);
+      if (d < 1) t = Math.max(t, -1 + Math.round(h * (d < 0.45 ? 1 : 0.5 + 0.5 * Math.cos((d - 0.45) / 0.55 * Math.PI))));
     }
     if (segDist(x, z, ROAD) < 3.6) col = hash(i, j, 3) < 0.2 ? C.snow2 : C.path;
     if (Math.abs(x - PX) < 14 && Math.abs(z - PZ) < 14) {
       const rim = Math.abs(x - PX) > 11 || Math.abs(z - PZ) > 11;
       col = rim ? C.rim : hash(i, j, 7) < 0.18 ? C.snow2 : hash(i, j, 8) < 0.45 ? C.cobble2 : C.cobble;
     }
-    if (segDist(x, z, STREAM) < 3.4) { t = -2; col = hash(i, j, 9) < 0.25 ? C.ice2 : C.ice; }
+    if (segDist(x, z, STREAM) < 5) { t = -4; col = hash(i, j, 9) < 0.25 ? C.ice2 : C.ice; } // 10 wide, 3 deep
     top.set(key(i, j), t);
     colorAt.set(key(i, j), col);
   }
   const ground = new Vox();
   for (const [k, t] of top) {
-    const i = Math.round(k / 4096), j = k - i * 4096;
+    const i = Math.round(k / 4096), j = k - i * 4096, col = colorAt.get(k);
     let low = t;
-    for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) low = Math.min(low, top.get(key(i + a, j + b)) ?? -2);
-    for (let y = Math.min(low, t); y <= t; y++) ground.set(i, y, j, y === t ? colorAt.get(k) : C.snow2);
+    for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) low = Math.min(low, top.get(key(i + a, j + b)) ?? -4);
+    // sides take the top's colour, so rises have no outline; only the stream banks show
+    for (let y = Math.min(low, t); y <= t; y++) ground.set(i, y, j, y === t || t >= -1 ? col : C.snow2);
   }
-  const groundMesh = ground.mesh();
-  groundMesh.scale.setScalar(CS);
+  const groundMesh = ground.mesh(undefined, { ao: 0.04, lift: 3 }); // steps shade almost like flat snow
+  groundMesh.scale.set(CS, 1, CS);
   groundMesh.castShadow = false;
   world.add(groundMesh);
-  const groundY = (x, z) => ((top.get(key(Math.floor(x / CS), Math.floor(z / CS))) ?? -1) + 1) * CS;
+  const groundY = (x, z) => (top.get(key(Math.floor(x / CS), Math.floor(z / CS))) ?? -1) + 1;
+  const blocked = (x, z, m = 0) => segDist(x, z, ROAD) < 4 + m || segDist(x, z, STREAM) < 6 + m || nearTrack(x, z, 5 + m);
 
-  /* ---------- distant treeline along the horizon: unlit, tinted from the sky ---------- */
-  let farMat;
-  {
-    const tv = new Vox();
-    for (let i = -160; i <= 160; i++) for (let j = -160; j <= 160; j++) {
-      const x = i * CS + 1, z = j * CS + 1, u = x + z, v = x - z;
-      if (u < -132 || u > -122 || Math.abs(v) > 240) continue;
-      const sx = v * SXK;
-      // irregular tips, lower behind the church so the spire stays clear
-      const behindChurch = Math.abs(sx + 6) < 16;
-      const tip = behindChurch ? 1 + 2 * hash(i, j, 31) : 2 + 5 * hash(i >> 1, j >> 1, 31) + 2 * Math.sin(sx * 0.07);
-      const f = HORIZON + tip;
-      const y = 7 + (f + u * K) / CY; // world height whose top appears at screen height f
-      const t = Math.round(y / CS);
-      for (let k = -2; k <= t; k++) tv.set(i, k, j, 0xe8e8e8);
-    }
-    farMat = new THREE.MeshBasicMaterial({ vertexColors: true });
-    const m = tv.mesh(farMat);
-    m.scale.setScalar(CS);
-    m.castShadow = m.receiveShadow = false;
-    world.add(m);
-  }
-
-  /* ---------- forest (left) and scattered trees: 3 reused shapes, instanced ---------- */
+  /* ---------- trees: thinner forest with a ragged edge, a few across the top; 4 reused shapes ---------- */
   const tree = (x, z, shape) => treeM[shape].push(new THREE.Matrix4().makeTranslation(x, groundY(x, z), z));
-  // deer stand just outside the forest edge, each in its own patch of open snow so they read as separate shapes
-  const DEER = [[-46, -6, 0, { stag: true }], [-38, -16, 3, { graze: true }], [-44, -28, 0, {}]];
-  const clear = [[...G(-56, 14), 13], ...DEER.map(([sx, sy]) => [...G(sx, sy), 13])]; // cabin clearing, deer
-  for (let i = -60; i <= 40; i++) for (let j = -60; j <= 60; j++) {
-    const x = i * 7 + (hash(i, j, 41) - 0.5) * 5, z = j * 7 + (hash(i, j, 42) - 0.5) * 5;
+  // keep-clear windows in screen units: [sx, sy, half width, below, above]. Trees in front (below) would hide
+  // the feature, so the window reaches further down than up.
+  const openings = [[...CABIN, 15, 24, 8], ...DEER.map(([sx, sy]) => [sx, sy, 7, 22, 4])];
+  const inOpening = (sx, sy) => openings.some(([ox, oy, w, b, a]) => Math.abs(sx - ox) < w && sy > oy - b && sy < oy + a);
+  for (let i = -50; i <= 40; i++) for (let j = -60; j <= 50; j++) {
+    const x = i * 9 + (hash(i, j, 41) - 0.5) * 7, z = j * 9 + (hash(i, j, 42) - 0.5) * 7;
     const [sx, sy] = screenOf(x, z);
-    if (sy > HORIZON + 2 || sy < -80 || sx < -170) continue;
-    const edge = -52 + 7 * Math.sin(sy * 0.13) + 4 * hash(i, j, 43);
-    if (sx > edge) continue;
-    if (Math.abs(x + z - UT) < 9) continue;                          // keep the railway clear
-    if (clear.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r)) continue;
-    if (segDist(x, z, ROAD) < 6) continue;
-    tree(x, z, hash(i, j, 44) < 0.35 ? 2 : hash(i, j, 45) < 0.5 ? 1 : 0);
+    if (sy > 80 || sy < -90 || sx < -175) continue;
+    const edge = -50 + 9 * Math.sin(sy * 0.11) + 6 * Math.sin(sy * 0.37 + 1);
+    const straggler = sx < edge + 14 && hash(i, j, 46) < 0.16; // a few trees step out past the edge
+    if (sx > edge && !straggler) continue;
+    if (hash(i, j, 47) > 0.78) continue;                        // thinner: some gaps inside
+    if (blocked(x, z, 2) || inOpening(sx, sy)) continue;
+    tree(x, z, Math.floor(hash(i, j, 44) * 4));
   }
-  // a few on the open right and round the town
-  for (const [sx, sy, s] of [[58, 26, 1], [72, 18, 0], [50, 8, 0], [76, -14, 2], [60, -22, 0], [20, 28, 1], [-22, 8, 0], [14, -26, 0]]) {
+  // scattered across the top so the snow isn't blank, round the town and on the right. None behind the spire.
+  for (const [sx, sy, s] of [[-36, 52, 2], [-22, 58, 1], [22, 54, 3], [34, 44, 0], [46, 58, 2], [10, 62, 1], [-44, 36, 3],
+    [40, 36, 1], [26, 30, 0], [-20, 4, 0], [10, -24, 1], [48, 0, 2], [30, -26, 0], [-30, 64, 0], [52, 46, 0],
+    [74, 10, 1], [88, -22, 0], [96, 30, 2], [80, 52, 0], [92, -52, 1], [104, 0, 3]]) { // the last row: beyond the stream, seen on 16:9
     const [x, z] = G(sx, sy);
-    tree(x, z, s);
+    if (!blocked(x, z)) tree(x, z, s);
   }
 
   /* ---------- houses ---------- */
@@ -233,8 +226,11 @@ export function buildVillage(world) {
     v.box(d0, 0, z1, d1, dh - 1, z1, C.door);
     v.box(d0 - 1, 0, z1 + 1, d1 + 1, 0, z1 + 2, C.stone2);
     v.box(d0, dh - 3, z1 + 1, d0 + 1, dh - 2, z1 + 1, C.red);
+    const wins = small ? [[1, 3]] : [[-5, -3], [2, 4]];
+    // snow banked along the front, but never under a window or at the door: the window's glow must reach the wall
+    const clearAt = x => (x + 1 >= d0 - 1 && x <= d1 + 1) || wins.some(([a, b]) => x + 1 >= a - 1 && x <= b + 1);
     for (let x = x0 - 1; x <= x1; x += 2)
-      if ((x + 1 < d0 - 1 || x > d1 + 1) && hash(x >> 1, s.x, 11) < 0.5) v.box(x, 0, z1 + 1, x + 1, 0, z1 + 2, C.snow);
+      if (!clearAt(x) && hash(x >> 1, s.x, 11) < 0.5) v.box(x, 0, z1 + 1, x + 1, 0, z1 + 2, C.snow);
 
     const g = new THREE.Matrix4().compose(V.set(s.x, 0, s.z), Q.setFromAxisAngle(UP, s.rot * Math.PI / 2), S.set(1, 1, 1));
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: new THREE.Color(0x000000) });
@@ -243,11 +239,13 @@ export function buildVillage(world) {
     mesh.matrix.copy(g);
     world.add(mesh);
 
+    // windows; at night each front window lights the wall below it and the snow in front, joined up
     const wy = wallH - 6, first = winM.length;
-    for (const [u0, u1] of small ? [[1, 3]] : [[-5, -3], [2, 4]]) {
+    for (const [u0, u1] of wins) {
       const w = u1 - u0 + 1;
       winM.push(local(g, u0 + w / 2, wy + 1.5, hz + 0.05, 0, w, 3));
-      poolM.push(local(g, u0 + w / 2, 0.06, hz + 4.5, 0, w + 5, 9, -Math.PI / 2));
+      spillM.push(local(g, u0 + w / 2, wy / 2, hz + 0.04, 0, w + 1, wy));
+      poolM.push(local(g, u0 + w / 2, 0.06, hz + 3.6, 0, w + 5, 8, -Math.PI / 2)); // bright edge just under the wall
     }
     if (s.rot === 0) winM.push(local(g, hx + 0.05, wy + 1.5, 0.5, Math.PI / 2, 3, 3));
     else winM.push(local(g, -hx - 0.05, wy + 1.5, 0.5, -Math.PI / 2, 3, 3));
@@ -267,8 +265,8 @@ export function buildVillage(world) {
     { ...at2(-26, 22), rot: 1, hx: 6, wall: C.plaster4, roof: C.roofGreen, wallH: 9, chimney: 1 },
     { ...at2(20, 18), rot: 0, hx: 7, wall: C.plaster, roof: C.roofRed, wallH: 10, chimney: -4, fairy: true },
     { ...at2(12, 30), rot: 0, hx: 6, wall: C.plaster2, roof: C.roofBrown, wallH: 9, chimney: -3 },
-    { ...at2(62, 18), rot: 0, hx: 6, wall: C.cream, roof: C.roofRed, wallH: 9, chimney: -2 },      // lone farmhouse, right
-    { ...at2(-56, 14), rot: 1, hx: 6, wall: C.timber2, roof: C.roofSlate, wallH: 9, chimney: 0 }, // forest cabin, left
+    { ...at2(42, 26), rot: 0, hx: 6, wall: C.cream, roof: C.roofRed, wallH: 9, chimney: -2 },        // farmhouse, right
+    { ...at2(...CABIN), rot: 1, hx: 6, wall: C.timber2, roof: C.roofSlate, wallH: 9, chimney: 0 },  // forest cabin
   ].forEach(house);
 
   /* ---------- church: nave in front, tower and spire behind it ---------- */
@@ -298,8 +296,8 @@ export function buildVillage(world) {
     sb(-33, 17, tz1, -30, 20, tz1, C.gold); sb(tx1, 17, -33, tx1, 20, -30, C.gold);
     sb(-32, 22, tz1, -31, 23, tz1, C.iron); sb(tx1, 22, -32, tx1, 23, -31, C.iron);
     const face = (x, y, z, ry, w) => new THREE.Matrix4().compose(V.set(x + dx, y, z + dz), Q.setFromAxisAngle(UP, ry), S.set(w, w, 1));
-    clockM.push(face(-31, 19, tz1 + 1.05, 0, 4), face(tx1 + 1.05, 19, -31, Math.PI / 2, 4));
-    clockM.push(face(-31, 23, tz1 + 1.05, 0, 2), face(tx1 + 1.05, 23, -31, Math.PI / 2, 2));
+    glowM.push(face(-31, 19, tz1 + 1.05, 0, 4), face(tx1 + 1.05, 19, -31, Math.PI / 2, 4)); glowKind.push(0, 0);
+    glowM.push(face(-31, 23, tz1 + 1.05, 0, 2), face(tx1 + 1.05, 23, -31, Math.PI / 2, 2)); glowKind.push(1, 1);
     sb(tx0 - 1, th + 1, tz0 - 1, tx1 + 1, th + 1, tz1 + 1, C.copper);
     sb(tx0, th + 2, tz0, tx1, th + 3, tz1, C.copper);
     sb(tx0 + 1, th + 4, tz0 + 1, tx1 - 1, th + 6, tz1 - 1, C.copper);
@@ -308,28 +306,6 @@ export function buildVillage(world) {
     for (const [y, w] of [[th + 2, 0], [th + 4, 1], [th + 7, 2]])
       for (let x = tx0 - 1 + w; x <= tx1 + 1 - w; x++) for (const z of [tz0 - 1 + w, tz1 + 1 - w])
         if (y === th + 2 || hash(x, z, y) < 0.6) { ss(x, y, z, C.snow); ss(z, y, x, C.snow); }
-  }
-
-  /* ---------- voxel pine, for the market tree (lights collected from its rim) ---------- */
-  function pine(px, pz, tiers, { snow = 0.7, topSnow = true, bulbs = null } = {}) {
-    stat.box(px - 1, 0, pz - 1, px, 2, pz, C.trunk);
-    let y = 3;
-    for (let k = tiers; k >= 1; k--) {
-      for (let step = 0; step < 3; step++) {
-        const r = k + 1.6 - step;
-        if (r < 0.7) continue;
-        for (let x = -8; x <= 7; x++) for (let z = -8; z <= 7; z++) {
-          const d = Math.abs(x + 0.5) + Math.abs(z + 0.5) + Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5));
-          if (d > r * 2) continue;
-          const outer = d > r * 2 - 2.4;
-          stat.set(px + x, y, pz + z, outer && step === 0 ? (rnd() < snow ? C.snow : C.pine2) : (rnd() < 0.3 ? C.pine2 : C.pine));
-          if (bulbs && outer && step === 0 && x + z >= -1) bulbs.push([px + x, y, pz + z]);
-        }
-        y++;
-      }
-    }
-    if (topSnow) stat.set(px - 1, y, pz - 1, C.snow);
-    return y;
   }
 
   // local -> world for small static models. rot 0: front (+z local) faces world +z; each step turns 90 degrees
@@ -344,27 +320,48 @@ export function buildVillage(world) {
   };
 
   /* ---------- lamp posts ---------- */
-  function lamp(x, z, real) {
-    stat.box(x, 0, z, x + 1, 5, z + 1, C.post);
-    stat.box(x, 8, z, x + 1, 8, z + 1, C.post);
-    stat.box(x, 9, z, x + 1, 9, z + 1, C.snow);
-    bulbM.push(new THREE.Matrix4().makeTranslation(x + 1, 7, z + 1));
-    if (real) realLight(new THREE.Vector3(x + 1, 7, z + 1), 120, 30);
-    else groundGlow(V.set(x + 1, 0, z + 1), 12, 12);
+  function lamp(x, z, real, power = 120) {
+    const y = groundY(x, z);
+    stat.box(x, y, z, x + 1, y + 5, z + 1, C.post);
+    stat.box(x, y + 8, z, x + 1, y + 8, z + 1, C.post);
+    stat.box(x, y + 9, z, x + 1, y + 9, z + 1, C.snow);
+    bulbM.push(new THREE.Matrix4().makeTranslation(x + 1, y + 7, z + 1));
+    if (real) realLight(new THREE.Vector3(x + 1, y + 7, z + 1), power, 24);
+    else groundGlow(V.set(x + 1, 0, z + 1), 12, 12, y);
   }
 
-  /* ---------- Christmas market: big lit tree, 4 stalls, lamps on the left and right corners ---------- */
+  /* ---------- Christmas market: big lit tree (its own mesh, so it can glow), 4 stalls, corner lamps ---------- */
+  let treeMat;
   {
-    const rim = [];
-    const ty = pine(PX, PZ, 5, { snow: 0.25, topSnow: false, bulbs: rim });
-    rim.forEach(([x, y, z], i) => {
-      if (hash(x, z, y) > 0.45) return;
-      fairyM.push(new THREE.Matrix4().makeTranslation(x + 0.5, y + 1.5, z + 0.5));
+    const tv = new Vox(), rim = [];
+    tv.box(PX - 1, 0, PZ - 1, PX, 2, PZ, C.trunk);
+    let y = 3;
+    for (let k = 5; k >= 1; k--) {
+      for (let step = 0; step < 3; step++) {
+        const r = k + 1.6 - step;
+        if (r < 0.7) continue;
+        for (let x = -8; x <= 7; x++) for (let z = -8; z <= 7; z++) {
+          const d = Math.abs(x + 0.5) + Math.abs(z + 0.5) + Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5));
+          if (d > r * 2) continue;
+          const outer = d > r * 2 - 2.4;
+          tv.set(PX + x, y, PZ + z, outer && step === 0 ? (rnd() < 0.25 ? C.snow : C.pine2) : (rnd() < 0.3 ? C.pine2 : C.pine));
+          if (outer && x + z >= -1) rim.push([PX + x, y, PZ + z]);
+        }
+        y++;
+      }
+    }
+    // dense lights on the rim the camera sees: the tree has to outshine the snow under it at night
+    rim.forEach(([x, yy, z], i) => {
+      if (hash(x, z, yy) > 0.78) return;
+      fairyM.push(new THREE.Matrix4().makeTranslation(x + 0.5, yy + 1.5, z + 0.5));
       fairyD.push(i);
     });
-    bulbM.push(new THREE.Matrix4().makeTranslation(PX, ty + 1, PZ));
-    groundGlow(V.set(PX, 0, PZ), 26, 26);
-    realLight(new THREE.Vector3(PX, 9, PZ + 3), 160, 34);
+    bulbM.push(new THREE.Matrix4().makeTranslation(PX, y + 1, PZ)); // star
+    treeMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: new THREE.Color(0x000000) });
+    const m = tv.mesh(treeMat);
+    world.add(m);
+    // no glow pool at its foot, and its real light high and gentle: the tree must outshine the snow under it
+    realLight(new THREE.Vector3(PX + 4, 18, PZ + 6), 70, 26);
 
     const AWN = [[C.red, C.cream], [C.roofGreen, C.cream], [C.roofSlate, C.cream], [C.red, C.gold]];
     const GOODS = [C.gold, C.red, C.pine2, C.carriage];
@@ -381,42 +378,49 @@ export function buildVillage(world) {
       for (const x of [0.5, 3, 5.5]) {
         const p = at(x, 3.5, 5); fairyM.push(new THREE.Matrix4().makeTranslation(p.x, p.y, p.z)); fairyD.push(n * 3 + x * 2);
       }
-      groundGlow(at(3, 0, 7), 10, 10);
+      groundGlow(at(3, 0, 6), 6, 6);
     }
     stall(PX - 8, PZ - 12, 0, 0); stall(PX + 4, PZ - 12, 0, 1);
     stall(PX - 12, PZ - 2, 1, 2); stall(PX - 12, PZ + 10, 1, 3);
-    lamp(PX - 13, PZ + 11, true);  // square's left and right corners on screen: 2 real lights
-    lamp(PX + 11, PZ - 13, true);
+    lamp(PX - 13, PZ + 11, true, 60);  // square's left and right corners on screen: 2 real lights, kept soft
+    lamp(PX + 11, PZ - 13, true, 60);
   }
-  // street lamps along the road and at the halt (glow pools, no real light)
-  for (const [sx, sy] of [[-7, -16], [-4, 8]]) { const [x, z] = G(sx, sy); lamp(x + 4, z, false); }
-  { const p = trackPt(HALT_A + 14, -9); lamp(Math.round(p.x), Math.round(p.z), false); }
+  // street lamp on the road below the square (the one behind the market was removed: church door clear)
+  { const [x, z] = G(-7, -16); lamp(x + 4, z, false); }
 
-  /* ---------- nativity stable on its own low rise ---------- */
+  /* ---------- nativity stable on its own rise: gabled shed, open front, lit back wall, dark figures ---------- */
   {
     const y0 = groundY(STX, STZ);
-    const { box, put, at } = model(STX - 5, STZ - 4, 0, y0);
-    const roofY = z => 5 + Math.floor((z + 1) / 2);
-    box(0, 0, 0, 9, 4, 0, C.timber2);
-    for (const x of [0, 9]) for (let z = 1; z <= 4; z++) box(x, 0, z, x, roofY(z) - 1, z, C.timber2);
-    box(0, 0, 5, 1, roofY(5) - 1, 6, C.timber); box(8, 0, 5, 9, roofY(5) - 1, 6, C.timber);
-    for (let z = -1; z <= 7; z++) for (let x = -1; x <= 10; x++) {
-      put(x, roofY(z), z, C.roofBrown);
-      put(x, roofY(z) + 1, z, z === 7 || x < 0 || x > 9 ? C.roofBrown : hash(x, z, 23) < 0.2 ? C.snow2 : C.snow);
+    const { box, put, at } = model(STX - 6, STZ - 4, 0, y0); // local x 0..11, z 0..7, open at z = 7
+    const W = C.timber2, eaveY = 7;
+    box(0, 0, 0, 11, eaveY - 1, 0, W);                                  // back wall, full height
+    for (const x of [0, 11]) box(x, 0, 1, x, eaveY - 1, 5, W);          // side walls
+    box(0, 0, 6, 1, eaveY - 1, 7, C.timber); box(10, 0, 6, 11, eaveY - 1, 7, C.timber); // 2x2 front posts
+    box(2, eaveY - 1, 7, 9, eaveY - 1, 7, C.timber);                    // lintel over the opening
+    const dist = z => Math.min(z + 1, 8 - z), roof = z => eaveY + 2 * Math.floor(dist(z) / 2);
+    for (let z = -1; z <= 8; z++) for (let x = -1; x <= 12; x++) {
+      const eave = dist(z) === 0 || x === -1 || x === 12;
+      put(x, roof(z), z, C.roofBrown);
+      put(x, roof(z) + 1, z, eave ? C.roofBrown : hash(x, z, 23) < 0.2 ? C.snow2 : C.snow);
     }
-    box(1, 0, 1, 8, 0, 6, C.straw);
-    box(4, 1, 2, 5, 1, 3, C.timber); box(4, 2, 2, 5, 2, 3, C.straw);
-    box(2, 1, 2, 3, 3, 3, C.robe); box(2, 4, 2, 3, 4, 3, C.skin);
-    box(6, 1, 2, 7, 4, 3, C.roofBrown); box(6, 5, 2, 7, 5, 3, C.skin);
-    const lantern = at(5, 6, 6.5);
+    for (const x of [0, 11]) for (let z = 0; z <= 7; z++) for (let y = eaveY; y < roof(z); y++) put(x, y, z, W); // gables
+    box(1, 0, 1, 10, 0, 6, C.straw);
+    // figures and manger, all near-black so they stand out as silhouettes against the lit back wall
+    box(5, 1, 3, 6, 1, 4, C.shadow); box(5, 2, 3, 6, 2, 4, C.straw);   // manger with straw
+    box(2, 1, 3, 3, 5, 4, C.shadow);                                    // Mary
+    box(8, 1, 3, 9, 6, 4, C.shadow);                                    // Joseph, taller
+    // lit back wall (inside face): timber by day, warm at night
+    const wall = at(6, 3.5, 1.04);
+    glowM.push(new THREE.Matrix4().compose(V.set(wall.x, wall.y, wall.z), Q.identity(), S.set(10, 5.6, 1))); glowKind.push(2);
+    const lantern = at(6, eaveY - 0.5, 8);
     bulbM.push(new THREE.Matrix4().makeTranslation(lantern.x, lantern.y, lantern.z));
-    const star = at(5, roofY(7) + 4, 7);
+    const star = at(6, roof(3) + 4, 3.5);
     bulbM.push(new THREE.Matrix4().makeTranslation(star.x, star.y, star.z));
-    groundGlow(at(5, 0, 10), 16, 12, y0);
-    realLight(at(5, 4, 5).clone(), 90, 22);
+    groundGlow(at(6, 0, 11), 16, 10, y0);
+    realLight(at(6, 4, 5).clone(), 90, 22);
   }
 
-  /* ---------- deer at the forest edge: clearly separate ---------- */
+  /* ---------- deer at the forest edge, in open snow, clear of the track and each other ---------- */
   function deer(cx, cz, rot, { graze = false, stag = false } = {}) {
     const { box } = model(cx, cz, rot, groundY(cx, cz));
     box(0, 0, 0, 1, 2, 1, C.deer); box(4, 0, 0, 5, 2, 1, C.deer);
@@ -448,18 +452,18 @@ export function buildVillage(world) {
     stat.set(x0, 7, z0 + 3, C.red); stat.set(x0, 6, z0 + 3, C.red);
   }
 
-  /* ---------- fences on the open right: 2x2 posts, a rail 2 high ---------- */
+  /* ---------- fences: 2x2 posts, a rail 2 high, on the ground; never across the railway, road or stream ---------- */
   function fence(x0, z0, len, alongX) {
     for (let i = 0; i <= len; i++) {
-      const x = alongX ? x0 + i : x0, z = alongX ? z0 : z0 + i, y = groundY(x, z);
-      if (i % 5 === 0) stat.box(x, y, z, x + 1, y + 3, z + 1, C.timber);
+      const x = alongX ? x0 + i : x0, z = alongX ? z0 : z0 + i;
+      if (blocked(x, z, 1)) continue;
+      const y = groundY(x, z);
+      if (i % 5 === 0) { stat.box(x, y, z, x + 1, y + 3, z + 1, C.timber); stat.box(x, y + 4, z, x + 1, y + 4, z + 1, C.snow); }
       else stat.box(x, y + 1, z, x, y + 2, z, C.timber2);
-      if (i % 5 === 0) stat.box(x, y + 4, z, x + 1, y + 4, z + 1, C.snow);
     }
   }
-  { const [x, z] = G(50, -28); fence(x, z, 30, true); }
-  { const [x, z] = G(74, 2); fence(x, z, 25, false); }
-  { const [x, z] = G(52, 28); fence(x, z, 20, true); }
+  { const [x, z] = G(30, 14); fence(x, z, 22, true); }   // field below the farmhouse, behind the stable
+  { const [x, z] = G(30, 14); fence(x, z, 16, false); }
 
   world.add(stat.mesh());
 
@@ -467,18 +471,29 @@ export function buildVillage(world) {
   const trackRot = Q.clone().setFromAxisAngle(UP, Math.PI / 4); // local +x along the track
   const along = (a, c, y, w, h, d, color) => colorBox(w, h, d, color, new THREE.Matrix4().compose(trackPt(a, c, y), trackRot, S.set(1, 1, 1)));
   const trackParts = [
-    along(0, 0, 0.2, 640, 0.4, 7, C.ballast),                                  // bed, edge to edge and beyond
-    along(BRIDGE_A, -4.2, -0.6, 12, 2.6, 1, C.iron), along(BRIDGE_A, 4.2, -0.6, 12, 2.6, 1, C.iron), // bridge girders
-    along(BRIDGE_A - 6.5, 0, -0.9, 3, 2.2, 10, C.stone2), along(BRIDGE_A + 6.5, 0, -0.9, 3, 2.2, 10, C.stone2), // abutments
-    along(HALT_A, -6.5, 0.6, 30, 1.2, 4, C.stone),                             // platform, behind the track
-    along(HALT_A + 4, -8.2, 3.2, 10, 5, 0.8, C.timber2),                       // shelter back wall
-    along(HALT_A + 0, -6.8, 2.8, 1.2, 5.6, 1.2, C.timber), along(HALT_A + 8, -6.8, 2.8, 1.2, 5.6, 1.2, C.timber),
-    along(HALT_A + 4, -7.4, 6, 12, 0.8, 4.2, C.roofBrown), along(HALT_A + 4, -7.6, 6.7, 11, 0.6, 3.6, C.snow),
-    along(CROSSING_A, 0, 0.45, 7, 0.3, 7.4, C.timber2),                        // level crossing planks
+    along(0, 0, 0.2, 640, 0.4, 7, C.ballast),                                     // bed, edge to edge and beyond
+    // bridge over the stream: stone abutments down to the ice, two deep iron girders, uprights on the near one
+    along(BRIDGE_A - 7.5, 0, -1.4, 4, 3.2, 11, C.stone2), along(BRIDGE_A + 7.5, 0, -1.4, 4, 3.2, 11, C.stone2),
+    along(BRIDGE_A - 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone), along(BRIDGE_A + 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone),
+    along(BRIDGE_A, -4.3, -0.4, 15, 3, 1.2, C.iron), along(BRIDGE_A, 4.3, -0.4, 15, 3, 1.2, C.iron),
+    ...[-6, -3, 0, 3, 6].map(o => along(BRIDGE_A + o, 4.9, 0.4, 1, 2.4, 0.4, C.post)),
+    along(BRIDGE_A, 4.3, 1.4, 15, 0.6, 1.4, C.post),                              // top rail of the near girder
+    // halt: low platform on the near side (sx -5..39), a shelter just past where the train's front stops
+    // (so it shows with a train in), a nameboard at the left end. Clear of the road crossing and the bridge.
+    along(HALT_A + 2, 6, 0.4, 44, 0.8, 4.4, C.stone),
+    along(HALT_A + 2, 4.1, 0.85, 44, 0.15, 0.7, C.cream),                         // platform edge line
+    along(HALT_A + 27, 7.8, 3, 6, 4.8, 0.8, C.timber2),                           // shelter back wall
+    along(HALT_A + 24.6, 5, 2.8, 1.2, 4.4, 1.2, C.timber), along(HALT_A + 29.4, 5, 2.8, 1.2, 4.4, 1.2, C.timber),
+    along(HALT_A + 27, 6.4, 5.4, 8, 0.8, 4.4, C.roofBrown), along(HALT_A + 27, 6.4, 6.1, 7, 0.6, 3.8, C.snow),
+    along(HALT_A - 19, 7.4, 2.2, 1, 3.6, 0.8, C.post), along(HALT_A - 13, 7.4, 2.2, 1, 3.6, 0.8, C.post),
+    along(HALT_A - 16, 7.4, 4.4, 8, 2, 0.6, C.cream),                             // nameboard
+    along(HALT_A - 16, 7.5, 4.4, 6, 0.8, 0.6, C.roofSlate),                       // its lettering band
+    along(CROSSING_A, 0, 0.45, 7, 0.3, 7.4, C.timber2),                           // level crossing planks
   ];
   const trackMesh = new THREE.Mesh(mergeGeometries(trackParts), new THREE.MeshLambertMaterial({ vertexColors: true }));
   trackMesh.receiveShadow = true; trackMesh.castShadow = true;
   world.add(trackMesh);
+  { const p = trackPt(HALT_A + 20, 7.2); lamp(Math.round(p.x), Math.round(p.z), false); } // platform lamp, by the shelter
   const sleeperM = [];
   for (let a = -318; a <= 318; a += 4) if (Math.abs(a - CROSSING_A) > 4) sleeperM.push(new THREE.Matrix4().compose(trackPt(a, 0, 0.5), trackRot, S.set(1, 1, 1)));
   const sleepers = instanced(colorBox(2, 0.4, 6, 0xffffff, new THREE.Matrix4()), new THREE.MeshLambertMaterial({ color: C.timber }), sleeperM);
@@ -486,27 +501,27 @@ export function buildVillage(world) {
   world.add(sleepers);
 
   /* ---------- forest meshes ---------- */
-  const treeMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  [3, 4, 5].forEach((tiers, s) => {
-    const m = instanced(treeGeometry(tiers), treeMat, treeM[s]);
+  const treeShapeMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  TREE_TIERS.forEach((tiers, s) => {
+    const m = instanced(treeGeometry(tiers), treeShapeMat, treeM[s]);
     m.instanceColor = null; m.castShadow = m.receiveShadow = true;
     world.add(m);
   });
 
   /* ---------- instanced lights ---------- */
-  const poolTex = poolTexture();
-  const poolMat = () => new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  const additive = map => new THREE.MeshBasicMaterial({ map, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
   const windows = instanced(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial(), winM);
-  const pools = instanced(new THREE.PlaneGeometry(1, 1), poolMat(), poolM);
-  const lampPoolMat = poolMat();
+  const spills = instanced(new THREE.PlaneGeometry(1, 1), additive(glowTexture('wall')), spillM);
+  const pools = instanced(new THREE.PlaneGeometry(1, 1), additive(glowTexture('spill')), poolM);
+  const lampPoolMat = additive(glowTexture('disc'));
   const lampPools = instanced(new THREE.PlaneGeometry(1, 1), lampPoolMat, lampPoolM);
   lampPools.instanceColor = null;
   const fairy = instanced(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), fairyM);
   const bulbMat = new THREE.MeshBasicMaterial({ color: DARK.clone() });
   const bulbs = instanced(new THREE.BoxGeometry(2, 2, 2), bulbMat, bulbM);
   bulbs.instanceColor = null;
-  const clock = instanced(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial(), clockM);
-  for (const m of [windows, pools, lampPools, fairy, bulbs, clock]) world.add(m);
+  const glows = instanced(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial(), glowM);
+  for (const m of [windows, spills, pools, lampPools, fairy, bulbs, glows]) world.add(m);
   const winLevel = new Float32Array(winM.length), winDelay = winLevel.map((_, i) => (i * 0.618) % 1);
 
   /* ---------- steam train ---------- */
@@ -567,7 +582,7 @@ export function buildVillage(world) {
       T.timer -= dt;
       if (T.timer <= 0) { T.dir = Math.random() < 0.7 ? 1 : -1; T.a = -T.dir * OFF; T.v = MAXV; T.state = 'in'; }
     } else if (T.state === 'in') {
-      const stopA = HALT_A + T.dir * 17, dist = (stopA - T.a) * T.dir; // loco just past the platform's middle
+      const stopA = HALT_A + T.dir * 17, dist = (stopA - T.a) * T.dir; // train centred on the platform
       T.v = Math.max(0.6, Math.min(MAXV, Math.sqrt(2 * ACC * Math.max(0, dist))));
       T.a += T.dir * Math.min(T.v * dt, Math.max(0, dist));
       if (dist <= 0.01) { T.state = 'dwell'; T.timer = DWELL; T.v = 0; }
@@ -615,9 +630,8 @@ export function buildVillage(world) {
     },
     trainState: () => ({ ...train }),
     calm(on) { smoke.visible = !on; },
-    update(t, dt, sky, night) {
+    update(t, dt) {
       elapsed += dt;
-      farMat.color.copy(sky).lerp(FAR_TREES, 0.5 * (1 - night)).lerp(BLACK, 0.35 * night);
       for (let i = 0; i < winLevel.length; i++) {
         const on = t > 0.715 + winDelay[i] * 0.06 || t < 0.265 + winDelay[i] * 0.04;
         winLevel[i] += ((on ? 1 : 0) - winLevel[i]) * Math.min(1, dt * 5);
@@ -628,11 +642,14 @@ export function buildVillage(world) {
         const { mat, first, count } = houses[h];
         let sum = 0;
         for (let i = first; i < first + count; i++) sum += winLevel[i];
-        for (let i = first; i < first + count - 1; i++, p++) pools.setColorAt(p, col.setScalar(winLevel[i] * 0.5));
+        for (let i = first; i < first + count - 1; i++, p++) { // front windows: wall spill and snow pool
+          spills.setColorAt(p, col.setScalar(winLevel[i] * 0.6));
+          pools.setColorAt(p, col.setScalar(winLevel[i] * 0.8));
+        }
         const avg = sum / count;
         mat.emissive.setRGB(0.035 * avg, 0.02 * avg, 0.008 * avg);
       }
-      pools.instanceColor.needsUpdate = true;
+      spills.instanceColor.needsUpdate = pools.instanceColor.needsUpdate = true;
 
       const lampWanted = t > 0.73 || t < 0.29;
       lampOn += ((lampWanted ? 1 : 0) - lampOn) * Math.min(1, dt * 4);
@@ -641,12 +658,17 @@ export function buildVillage(world) {
         fairy.setColorAt(i, col.copy(DARK).lerp(FAIRY[fairyD[i] % FAIRY.length], Math.max(0.25, lampOn * twinkle)));
       }
       fairy.instanceColor.needsUpdate = true;
+      treeMat.emissive.setRGB(0.16 * lampOn, 0.24 * lampOn, 0.1 * lampOn); // the tree glows a little in its own lights
       bulbMat.color.copy(GLASS).lerp(LAMP, lampOn);
       lampPoolMat.color.setScalar(lampOn * 0.45);
       for (const l of lampLights) l.intensity = lampOn * l.userData.power;
-      for (let i = 0; i < clockM.length; i++)
-        clock.setColorAt(i, i < 2 ? col.copy(CLOCK_DAY).lerp(CLOCK_NIGHT, lampOn) : col.copy(DARK).lerp(WARM, lampOn * 0.6));
-      clock.instanceColor.needsUpdate = true;
+      for (let i = 0; i < glowM.length; i++) {
+        const k = glowKind[i];
+        glows.setColorAt(i, k === 0 ? col.copy(CLOCK_DAY).lerp(CLOCK_NIGHT, lampOn)
+          : k === 1 ? col.copy(DARK).lerp(WARM, lampOn * 0.6)
+          : col.copy(STABLE_DAY).lerp(STABLE_NIGHT, lampOn));
+      }
+      glows.instanceColor.needsUpdate = true;
       glassMat.color.copy(DARK).lerp(WARM, lampOn);
 
       runTrain(dt);

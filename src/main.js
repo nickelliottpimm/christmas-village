@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { rnd } from './vox.js';
 import { buildVillage } from './village.js';
 
 const q = new URLSearchParams(location.search);
@@ -68,9 +67,9 @@ const hemi = new THREE.HemisphereLight(0xffffff, 0x334466, 1);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1);
 sun.castShadow = true;
-// covers the whole visible ground, widescreen included; ~3.4 texels per unit at 1024 (blockout: check on the CRT)
+// covers the whole visible ground (no sky: it runs past the top too), widescreen included; ~2.8 texels per unit
 sun.shadow.mapSize.set(1024, 1024);
-Object.assign(sun.shadow.camera, { left: -150, right: 150, top: 150, bottom: -150, near: 1, far: 900 });
+Object.assign(sun.shadow.camera, { left: -180, right: 180, top: 180, bottom: -180, near: 1, far: 1000 });
 sun.shadow.bias = -0.0008;
 sun.shadow.normalBias = 0.6;
 scene.add(sun);
@@ -112,25 +111,6 @@ function applySky(t) {
   else sun.position.set(12 * S, 95 * S, 22 * S);
 }
 
-/* ---------- stars ---------- */
-const starGeo = new THREE.BufferGeometry();
-{
-  const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld.identity().lookAt(camera.position, TARGET, camera.up), 0);
-  const up = new THREE.Vector3().crossVectors(camera.position.clone().sub(TARGET).normalize(), right);
-  const back = TARGET.clone().sub(camera.position).normalize().multiplyScalar(120);
-  const p = [];
-  for (let i = 0; i < 320; i++) {
-    const v = TARGET.clone().add(back)
-      .addScaledVector(right, (rnd() - 0.5) * 340)
-      .addScaledVector(up, rnd() * 100 - 25);
-    p.push(v.x, v.y, v.z);
-  }
-  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-}
-camera.updateMatrixWorld(true);
-const starMat = new THREE.PointsMaterial({ color: 0xdfe6ff, size: 2, sizeAttenuation: false, transparent: true });
-scene.add(new THREE.Points(starGeo, starMat));
-
 /* ---------- falling snow ---------- */
 const FLAKES = 900, TOP = 110, SPAN = 260;
 const flakePos = new Float32Array(FLAKES * 3);
@@ -159,7 +139,6 @@ function step(dt) {
   applySky(t);
   const night = t > 0.78 ? Math.min(1, (t - 0.78) / 0.05) : t < 0.24 ? 1 : Math.max(0, 1 - (t - 0.24) / 0.04);
   village.update(t, dt, scene.background, night);
-  starMat.opacity = night * (1 - snowAmount * 0.5);
   flakeMat.color.set(0x8f9ccc).lerp(cb.set(0xf0f5ff), 1 - night * 0.5);
 
   // weather: snow comes and goes
