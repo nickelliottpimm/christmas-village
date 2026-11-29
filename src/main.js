@@ -6,9 +6,13 @@ const q = new URLSearchParams(location.search);
 // Zoom 2 (2 px per world unit, FRAME_W 160) was chosen on the CRT. ?zoom=3 is kept only for
 // looking at detail close up: the layout is planned for zoom 2 and is cropped at zoom 3.
 const ZOOM = q.get('zoom') === '3' ? 3 : 2;
+// ?crt=1: the same 320x240 4:3 picture, stretched to fill a 16:9 output with no side bars
+// (the RF modulator squeezes it back to 4:3). Whole-pixel scales per axis: exact at 1280x720 (4x across, 3x down).
+const CRT = q.get('crt') === '1';
 
 /* ---------- renderer: low-res, integer-scaled ---------- */
 const canvas = document.getElementById('view');
+const guide = document.getElementById('guide');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: false });
 renderer.setPixelRatio(1);
 renderer.shadowMap.enabled = true;
@@ -30,11 +34,21 @@ const FRAME_W = 320 / ZOOM, FRAME_H = FRAME_W * 0.75;
 let W = 320, H = 240;
 function resize() {
   const vw = Math.max(1, innerWidth), vh = Math.max(1, innerHeight);
-  const scale = Math.max(1, Math.floor(Math.min(vw / 320, vh / 240)));
-  W = Math.ceil(vw / scale); H = Math.ceil(vh / scale);
-  renderer.setSize(W, H, false);
-  canvas.style.width = W * scale + 'px';
-  canvas.style.height = H * scale + 'px';
+  if (CRT) {
+    W = 320; H = 240;
+    renderer.setSize(W, H, false);
+    const sx = Math.max(1, Math.floor(vw / 320)), sy = Math.max(1, Math.floor(vh / 240));
+    canvas.style.width = 320 * sx + 'px';
+    canvas.style.height = 240 * sy + 'px';
+    // the safe-area guide is 80% of the picture, stretched with it
+    Object.assign(guide.style, { width: 256 * sx + 'px', height: 192 * sy + 'px', aspectRatio: 'auto' });
+  } else {
+    const scale = Math.max(1, Math.floor(Math.min(vw / 320, vh / 240)));
+    W = Math.ceil(vw / scale); H = Math.ceil(vh / scale);
+    renderer.setSize(W, H, false);
+    canvas.style.width = W * scale + 'px';
+    canvas.style.height = H * scale + 'px';
+  }
   const upp = Math.max(FRAME_W / W, FRAME_H / H); // world units per pixel
   camera.left = -W * upp / 2; camera.right = W * upp / 2;
   camera.top = H * upp / 2; camera.bottom = -H * upp / 2;
@@ -46,7 +60,7 @@ resize();
 /* ---------- the village ---------- */
 const world = new THREE.Group();
 scene.add(world);
-const village = buildVillage(world, { plan: q.has('plan') });
+const village = buildVillage(world);
 
 /* ---------- lights ---------- */
 const hemi = new THREE.HemisphereLight(0xffffff, 0x334466, 1);
@@ -166,7 +180,7 @@ function step(dt) {
 }
 
 /* ---------- loop, capped at 30fps ---------- */
-let last = performance.now(), frames = 0;
+let last = performance.now(), frames = 0, paused = false;
 function render() {
   if (frames++ % SHADOW_EVERY === 0) renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);
@@ -174,7 +188,7 @@ function render() {
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = (now - last) / 1000;
-  if (dt < 1 / 31) return;
+  if (dt < 1 / 31 || paused) return;
   last = now;
   step(Math.min(dt, 0.1));
   render();
@@ -183,7 +197,6 @@ for (let i = 0; i < 90; i++) step(1 / 30); // settle lights before first frame
 requestAnimationFrame(frame);
 
 /* ---------- controls ---------- */
-const guide = document.getElementById('guide');
 const actions = {
   fast: () => { fast = !fast; },
   jump: () => { t = t > 0.3 && t < 0.7 ? 0.9 : 0.5; },
@@ -221,6 +234,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) keep
 
 /* ---------- test hooks (used by the screenshot and soak scripts) ---------- */
 window.__village = {
+  // hide falling snow and smoke (they are random), so two screenshots can be compared pixel for pixel
+  calm: on => { snow.visible = !on; village.calm(on); },
+  pause: on => { paused = on; }, // stop the clock, so a screenshot shows exactly what set() left
+  train: f => village.setTrain(f), // put the train at a fraction of its loop
   set: v => { t = v; for (let i = 0; i < 90; i++) step(1 / 30); t = v; renderer.shadowMap.needsUpdate = true; renderer.render(scene, camera); },
   // draw calls etc. for one frame, shadow pass included
   info: () => {

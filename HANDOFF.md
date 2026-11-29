@@ -1,76 +1,64 @@
 # Handoff
 
-Branch: `claude/awesome-mendel-8cir66` (pushed, **not merged to main**, as asked). `main` still has only the repo move.
+Branch: `claude/awesome-mendel-8cir66` (pushed, **not merged to main**). `main` still has only the repo move.
 
-This session: review and tidy-up of step 1 after zoom 2 was chosen on the CRT. No new village features.
+## Screenshots (`handoff/`)
+- `day.png`, `dusk.png`, `night.png`, `bw-day.png`, `bw-night.png`, `safe.png`: 960x720, which is 3x the 320x240 base, at zoom 2.
+- `crt-1280x720.png`: `?crt=1` at night with the safe-area guide, stretched for the modulator.
+- The clock is paused and the train placed for each shot, so the only random thing is the falling snow. Day and dusk show the train on the front-left straight and behind the right-hand row; night shows it on the front-right straight.
 
-## Screenshots (`handoff/`, all zoom 2, 3x the 320x240 base)
-- `day.png`, `dusk.png`, `night.png`, `bw-day.png`, `bw-night.png`: step 1 as built.
-- `safe.png`: the safe-area guide on. The whole tile is inside it.
-- `plan-day.png`, `plan-night.png`, `plan-bw-night.png`: `?plan=1` with all 8 house slots filled, a church block, the track ring and test train cars at its three outer corners. These are stand-ins for checking fit, not designs.
-
-## 1. Foundation review: found, fixed, measured
-
-Measured in headless Chromium with software GL (`tools/soak.js`). Draw calls, triangles and memory are real numbers. Frame times are not: the software renderer says nothing about a TV's GPU.
-
-| | Before | After |
-|---|---|---|
-| Draw calls, frame with shadow pass | 72 | 15 |
-| Draw calls, other frames | 72 (shadows every frame) | 11 |
-| Draw calls, 8 houses + church + track (`?plan=1`) | ~150 (estimated: ~16 per house) | 25 |
-| Shadow map | 2048, redrawn every frame | 1024, redrawn every 15 frames (0.5 s) |
-| Triangles (both passes) | 123k | 105k |
-| Point lights | 2 | 2 |
-| JS per simulation step | 0.042 ms | 0.027 ms |
-| Heap after 2 simulated hours | (30 min: 9.7 → 10.0 MB) | 8.85 → 8.98 MB, flat for the last 20 min |
-| Geometries / textures / shaders | constant | constant (11 / 3 / 8) |
-
-Fixed:
-- **Draw calls grew with every object.** Every window pane, glow pool, fairy bulb, pine, lamp part and smoke puff was its own mesh, so the full village would have reached a few hundred calls a frame. Now all static scenery (ground, streets, pines, lamp posts, snowman) is one mesh, each house is one mesh (it needs its own night glow), and windows, pools, fairy bulbs, lamp bulbs and all smoke are one instanced mesh each. Smoke keeps its per-puff fade through a small shader addition.
-- **Shadow cost.** The 2048 map was 4x the pixels needed (the 1024 map is still ~3 texels per screen pixel) and was redrawn every frame although the sun barely moves. Shadows now update every half second. Side effect: anything that moves fast should not rely on cast shadows (noted in SCOPE for the train). With T (fast time) on, shadows visibly step.
-- **Per-frame garbage.** A closure was allocated per house per frame; replaced with plain loops. Nothing else allocates per frame.
-- **Lost GL context.** TV browsers can drop the GL context after hours. The page now reloads itself if that happens. Everything is generated in code, so a reload is safe.
-
-Can't measure here:
-- Real frame rate and GPU load on the TV or any weak device.
-- Real overnight memory. The soak is 2 simulated hours run fast in one page; it can't see driver-side or GPU memory. The SCOPE overnight test on real hardware is still needed.
-- 50 Hz displays: the 30 fps cap gives 25 fps there. Fine for this scene, but not tested.
-
-## 2. Zoom and layout
-- **Zoom 2 is the default.** The Z key and button are gone. `?zoom=3` still works for close inspection only; it crops the new layout.
-- **Re-planned to fit the safe area.** The tile shrank from 96 to 88 voxels, so the whole floating island sits inside the 80% safe area. Checked by projecting the extremes (tile corners, track corners with a car, church spire) and in `safe.png` and `plan-*.png`.
-- Layout: square in the middle, streets along its two back sides, two rows of house slots behind the streets facing the square, church in the far corner (spire can go to ~35 high), train ring at 37..41 around everything. Low things only in front of the square, so nothing hides the market. Details are in SCOPE.md and at the top of `src/village.js`.
-- **How many houses fit: 8**, but only as terraces with 1-2 voxel gaps (see `plan-day.png`). **6** if you want space between houses. The three built houses moved into slots R2, R3 and L2.
-
-## 3. Visual fixes
-- **Less falling snow:** 1000 to 500 flakes, half the previous density.
-- **Lamp posts:** now a slim 2x2 column with a 2x2 glowing head and small cap (was a 4x4 lantern, two plates). By day the glass is pale grey, so the head reads apart from the post.
-- **Fairy lights:** 1-voxel bulbs every 3 voxels (were 2x2x2 every 4). A 1-voxel cube is ~2.8 px across, so still within the 2 px rule.
-- **Snowman:** two rounded balls (7 and 5 wide), 3x3 head, red scarf with a hanging end, black hat, carrot nose on the face the camera sees. Moved to the front-left, clear of the square and of a pine that was hiding it.
-- **Houses vs snow at night in B&W:** the moon now stands nearly overhead and is stronger, and the night fill light from below is much darker. Snow gets full light, walls only glancing light. Measured in `bw-night.png`: walls ~48-58 grey levels, snow ~78-93 (it was ~50-58 against ~70-80). Roof eaves are now left bare in the roof colour so the roof edge reads against the snow by day too.
-
-## Left alone
-- **Point lights (2).** Fine now. Each extra one costs every lit pixel, so keep the market and stable to one or two more at most.
-- **Triangles (~52k per pass).** The mesher removes hidden faces but doesn't merge them, because corner shading is baked per vertex. Fine at this size.
-- **Snow buffer upload every frame** (500 points). Small.
-- **Sun jump at dawn and dusk.** The light switches from the sun arc to the fixed moon at t 0.25 and 0.76 (as in the look test). With the moon now overhead, shadows change direction more at that moment. It happens in twilight with weak light, but you may notice it on the CRT.
-- **House emissive** is one material per house (one draw call each). Merging houses into one mesh would need a per-vertex house index; not worth it for 8.
+## What changed
+1. **6 houses with clear gaps.** Three per back row, 12 or 14 voxels wide, 4-voxel gaps. Each has a different wall and roof colour; one is dark-wood chalet style. Two have fairy lights. Each row starts at -12, so there's open ground around the church. The `?plan=1` stand-ins are gone now that everything is built.
+2. **CRT mode `?crt=1`.**
+   - The render stays 320x240. The canvas is scaled 4x across and 3x down at 1280x720, so it fills the screen with no bars.
+   - The safe-area guide stretches with it (1024x576 at 1280x720).
+   - Other sizes get the largest whole-pixel scale per axis; 1920x1080 is 6x by 4x with bars top and bottom.
+   - Normal mode is unchanged.
+3. **Snowman.** The hat is now 2x2x2 (was 3x3x3) and set back on a 3-high head, so the face, head and body read white. Scarf and nose stay.
+4. **Church** in the far corner.
+   - Stone nave with a slate roof, door and round window on the end facing the square, and three tall windows along the side.
+   - Tower behind the nave with a gold clock, dark belfry openings and a stepped copper spire with a gold ball. The top is at y 33, inside the safe area.
+   - The tower sits 4 voxels in from the track's back corner so the train clears it.
+   - A short path and a lamp lead from the door to the street corner.
+5. **Window and street lights.**
+   - All house and church windows light up one by one at dusk.
+   - 5 new street lamps (4 in the gaps between houses, 1 by the church) light up with the glow-pool trick, no real light.
+   - Real point lights are still 2, the lamps on the square.
+6. **Steam train loop.**
+   - Locomotive (green, brass band, red wheels, cab, headlamp) and 3 red-and-cream carriages, about one loop every 50 s.
+   - The track is a rounded square, centreline 39 out from the middle, with a gravel bed and timber sleepers. It has no rails, because a rail would be 1 voxel wide and break the 2 px rule.
+   - The train runs behind the houses at the back and along the front edge, and steams from its chimney.
+   - Carriage windows and the headlamp light up at dusk.
+   - It casts no shadow, because shadows are only redrawn every 0.5 s.
+   - Draw cost is 4 calls: carriages are one instanced mesh, their windows another.
+7. **Tools.**
+   - New `tools/crt-check.js`.
+   - `tools/shots.js` now pauses the clock and places the train.
+   - New test hooks `pause`, `calm` (hide snow and smoke) and `train`.
+8. **Docs.** SCOPE.md records 6 houses, CRT mode and the train and church details. CLAUDE.md lists `?crt=1` and the tools.
 
 ## Checked
-- `npm run build` works. No console errors at day, dusk, night, `?plan=1`, `?zoom=3`, `?time=0.9`, a 1920x1080 viewport, or with every key pressed.
-- Screenshots above at zoom 2: day, dusk, night, B&W day and night, safe area, plan view.
+- `npm run build` works. No console errors in any screenshot run, the CRT check or the soak.
+- **CRT acceptance.** At 1280x720 with `?crt=1` the canvas is exactly 0,0,1280,720 with a 320x240 buffer. Squeezed to 960x720, the screenshot matches normal mode at 960x720 on all 691,200 pixels (`tools/crt-check.js`).
+- **The train never covers the market.** On the front straights the top of the train is always ~10 world units (~21 px) below the square's front edge on screen. I worked that out from the projection and it shows in the shots.
+- **Everything inside the safe area** (`safe.png`), spire included.
+- **Cost.**
+  - 26 draw calls with the shadow pass, 19 without (step 1 had 15 and 11). Still 2 point lights.
+  - Over a 6-hour simulated run the heap rises to ~10.6 MB in the first 2-3 hours and then stays flat. Geometry, texture and shader counts are constant.
+  - I removed a small per-frame allocation in the track maths along the way.
+- **Night B&W.** Houses stay darker than the snow; the lighting is unchanged from last session.
 
 ## Not checked
-- Nothing in this session was seen on the CRT.
-- Real-hardware frame rate, GPU memory, overnight run.
-- Dusk only at one moment (t 0.745).
-- The plan view's stand-in houses, church block and train cars are only for fit; they were not judged for looks.
+- **Nothing seen on the CRT or the modulator yet**, including whether 4x by 3x through it looks right.
+- Real-hardware frame rate and an overnight run on the TV. The soak runs in a headless browser with software GL.
+- **Night B&W contrast** for the new houses and church was only eyeballed, not measured. The church tower against the night sky is the faintest edge.
+- Dusk at one moment only. The train was looked at in three positions, not through a whole loop on screen; the corners were checked in code, not by eye.
 
 ## Questions for you
-1. Houses: 8 as terraces, or 6 with gaps? That decides the slot widths before step 2.
-2. On the CRT, is the night now bright enough? The snow is brighter than in the look test (stronger, higher moon); the colours are unchanged.
-3. OK to merge this branch into `main` once you've looked?
+1. On the CRT, is the train the right size and speed (one loop in ~50 s)? It could stop at a station later.
+2. Is the track readable without rails, or would you rather break the 2 px rule for rails?
+3. Is the church tower clear enough at night, or should it get a lit clock face?
+4. OK to merge into `main` after you've looked?
 
-## Tools
-- `NODE_PATH=$(npm root -g) node tools/shots.js . handoff`: these screenshots (after `npm run build`).
-- `NODE_PATH=$(npm root -g) node tools/soak.js . 120`: draw calls, memory and a 120-minute simulated run.
+## Next (step 3 per SCOPE)
+Snowy hills and forest, deer, the Christmas market with the big tree, the nativity stable.
