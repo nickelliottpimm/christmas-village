@@ -9,6 +9,7 @@ const ZOOM = q.get('zoom') === '3' ? 3 : 2;
 // ?crt=1: the same 320x240 4:3 picture, stretched to fill a 16:9 output with no side bars
 // (the RF modulator squeezes it back to 4:3). Whole-pixel scales per axis: exact at 1280x720 (4x across, 3x down).
 const CRT = q.get('crt') === '1';
+const DEBUG = q.get('debug') === '1'; // ?debug=1: frame rate, draw calls, memory, time running
 
 /* ---------- renderer: low-res, integer-scaled ---------- */
 const canvas = document.getElementById('view');
@@ -67,9 +68,9 @@ const hemi = new THREE.HemisphereLight(0xffffff, 0x334466, 1);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1);
 sun.castShadow = true;
-// 1024 over 140 units is ~7 texels per unit, against 2 screen px per unit: enough for hard voxel shadows
+// covers the whole visible ground, widescreen included; ~3.4 texels per unit at 1024 (blockout: check on the CRT)
 sun.shadow.mapSize.set(1024, 1024);
-Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 420 });
+Object.assign(sun.shadow.camera, { left: -150, right: 150, top: 150, bottom: -150, near: 1, far: 900 });
 sun.shadow.bias = -0.0008;
 sun.shadow.normalBias = 0.6;
 scene.add(sun);
@@ -104,7 +105,7 @@ function applySky(t) {
   const day = t > 0.25 && t < 0.76;
   const p = day ? (t - 0.25) / 0.51 : 0.4;
   const ang = Math.PI * (0.08 + 0.84 * p);
-  const S = 1.7; // far away, so the bigger tile stays inside the shadow frustum
+  const S = 3.5; // far away, so the whole landscape stays inside the shadow frustum
   // the moon stands nearly overhead: full light on the snow, glancing light on walls,
   // so houses stay darker than the snow in black and white
   if (day) sun.position.set((Math.cos(ang) * -60 + 25) * S, (Math.sin(ang) * 70 + 8) * S, 55 * S);
@@ -118,9 +119,9 @@ const starGeo = new THREE.BufferGeometry();
   const up = new THREE.Vector3().crossVectors(camera.position.clone().sub(TARGET).normalize(), right);
   const back = TARGET.clone().sub(camera.position).normalize().multiplyScalar(120);
   const p = [];
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 320; i++) {
     const v = TARGET.clone().add(back)
-      .addScaledVector(right, (rnd() - 0.5) * 200)
+      .addScaledVector(right, (rnd() - 0.5) * 340)
       .addScaledVector(up, rnd() * 100 - 25);
     p.push(v.x, v.y, v.z);
   }
@@ -131,7 +132,7 @@ const starMat = new THREE.PointsMaterial({ color: 0xdfe6ff, size: 2, sizeAttenua
 scene.add(new THREE.Points(starGeo, starMat));
 
 /* ---------- falling snow ---------- */
-const FLAKES = 500, TOP = 100, SPAN = 150;
+const FLAKES = 900, TOP = 110, SPAN = 260;
 const flakePos = new Float32Array(FLAKES * 3);
 const flakes = Array.from({ length: FLAKES }, () => ({
   x: (Math.random() - 0.5) * SPAN, y: Math.random() * TOP, z: (Math.random() - 0.5) * SPAN,
@@ -183,6 +184,33 @@ let last = performance.now(), frames = 0, paused = false;
 function render() {
   if (frames++ % SHADOW_EVERY === 0) renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);
+  if (DEBUG) debugTick();
+}
+
+/* ---------- ?debug=1 overlay ---------- */
+let debugTick = () => {};
+if (DEBUG) {
+  const el = document.createElement('pre');
+  Object.assign(el.style, { position: 'fixed', left: '8px', top: '8px', margin: 0, padding: '4px 6px', zIndex: 10,
+    font: '12px/1.35 ui-monospace,monospace', color: '#e6eeff', background: 'rgba(10,14,30,0.78)', pointerEvents: 'none' });
+  document.body.appendChild(el);
+  const start = performance.now();
+  let n = 0, since = start, calls = 0, peak = 0, tris = 0;
+  const hms = ms => { const s = Math.floor(ms / 1000); return [s / 3600, (s / 60) % 60, s % 60].map(v => String(Math.floor(v)).padStart(2, '0')).join(':'); };
+  debugTick = () => {
+    n++;
+    const r = renderer.info.render;
+    calls = r.calls; tris = r.triangles; peak = Math.max(peak, r.calls);
+    const now = performance.now();
+    if (now - since < 1000) return;
+    const mem = performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(1) + ' MB' : 'n/a';
+    const m = renderer.info.memory;
+    el.textContent = `fps ${(n * 1000 / (now - since)).toFixed(1)}\n` +
+      `draw calls ${calls} (with shadow pass ${peak})\ntriangles ${tris}\n` +
+      `JS heap ${mem}, geometries ${m.geometries}, textures ${m.textures}\n` +
+      `running ${hms(now - start)}, day ${t.toFixed(3)}, train ${village.trainState().state}`;
+    n = 0; since = now;
+  };
 }
 function frame(now) {
   requestAnimationFrame(frame);
@@ -236,7 +264,8 @@ window.__village = {
   // hide falling snow and smoke (they are random), so two screenshots can be compared pixel for pixel
   calm: on => { snow.visible = !on; village.calm(on); },
   pause: on => { paused = on; }, // stop the clock, so a screenshot shows exactly what set() left
-  train: f => village.setTrain(f), // put the train at a fraction of its loop
+  trainState: () => village.trainState(),
+  train: f => village.setTrain(f), // 'halt' parks it at the halt, 'none' hides it, a number 0..1 runs it along the line
   set: v => { t = v; for (let i = 0; i < 90; i++) step(1 / 30); t = v; renderer.shadowMap.needsUpdate = true; renderer.render(scene, camera); },
   // draw calls etc. for one frame, shadow pass included
   info: () => {

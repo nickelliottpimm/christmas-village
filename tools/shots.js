@@ -1,4 +1,4 @@
-// Handoff screenshots at 3x the 320x240 base (zoom 2), plus one ?crt=1 shot at 1280x720.
+// Handoff screenshots at 3x the 320x240 base (zoom 2), 16:9 normal mode at 1280x720, and one ?crt=1 shot.
 // The clock is paused for each shot and the train placed, so shots are repeatable apart from falling snow.
 // usage (from the repo root, after npm run build): NODE_PATH=$(npm root -g) node tools/shots.js . handoff
 const { chromium } = require('playwright');
@@ -29,11 +29,13 @@ const path = require('path');
     return info;
   };
   // [name, time of day, train position (fraction of loop), black and white, safe-area guide]
+  // train: 'halt' parks it at the halt, 'none' hides it, a number 0..1 runs it along the line
   const info = await shoot('', { width: 960, height: 720 }, [
-    ['day', 0.5, 0.55], ['dusk', 0.745, 0.06], ['night', 0.92, 0.8],
-    ['bw-day', 0.5, 0.55, 1], ['bw-night', 0.92, 0.8, 1], ['safe', 0.5, 0.55, 0, 1],
+    ['day', 0.5, 'halt'], ['dusk', 0.745, 0.35], ['night', 0.92, 'halt'],
+    ['bw-day', 0.5, 'halt', 1], ['bw-night', 0.92, 'halt', 1], ['safe', 0.5, 'halt', 0, 1],
   ]);
-  await shoot('?crt=1', { width: 1280, height: 720 }, [['crt-1280x720', 0.92, 0.8, 0, 1]]);
+  await shoot('', { width: 1280, height: 720 }, [['wide-16x9-day', 0.5, 'halt'], ['wide-16x9-night', 0.92, 'halt']]);
+  await shoot('?crt=1', { width: 1280, height: 720 }, [['crt-1280x720', 0.92, 'halt', 0, 1]]);
   console.log('frame', JSON.stringify(info));
   console.log('errors:', JSON.stringify(errs));
   await b.close();
