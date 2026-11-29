@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Christmas Village: look test</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b1230;cursor:none}
+  body.active{cursor:default}
+  body{display:flex;align-items:center;justify-content:center}
+  canvas{image-rendering:pixelated;flex:none}
+  canvas.bw{filter:grayscale(1)}
+  #guide{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(80vw,106.67vh);aspect-ratio:4/3;border:2px dashed #ffd27a;pointer-events:none}
+  #guide[hidden]{display:none}
+  nav{position:fixed;bottom:8px;left:0;right:0;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;opacity:0;pointer-events:none;transition:opacity .4s}
+  body.active nav{opacity:1;pointer-events:auto}
+  nav:focus-within{opacity:1;pointer-events:auto}
+  button{font:12px ui-monospace,monospace;color:#e6eeff;background:#161f45;border:1px solid #53619a;padding:6px 8px;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="A voxel Alpine house in snow, cycling from day to night"></canvas>
+<div id="guide" hidden></div>
+<nav>
+  <button data-act="jump">N: day / night</button>
+  <button data-act="fast">T: fast time</button>
+  <button data-act="snow">S: snow</button>
+  <button data-act="bw">B: black &amp; white</button>
+  <button data-act="safe">O: safe area</button>
+  <button data-act="full">F: fullscreen</button>
+</nav>
+<script>/*APP*/</script>
+</body>
+</html>
