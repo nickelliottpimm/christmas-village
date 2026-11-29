@@ -1,2 +1,3 @@
 # christmas-village
-Christmas diorama
+
+A self-running voxel Alpine village. See SCOPE.md.
