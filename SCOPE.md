@@ -9,7 +9,8 @@ Goal: live by 18 December 2026.
 - Step 2 built (29 Nov): 6 houses, church, window and street lights, steam train loop. CRT mode added. Merged to main.
 - Step 3 built (29 Nov): lit clock face, Christmas market (big tree, 4 stalls), nativity stable, deer and pines, hills backdrop. Merged to main as the fallback for the new layout.
 - New open-landscape layout (29 Nov): stage 1 blockout built, **layout approved by the owner** with changes.
-- **Stage 2 built (29 Nov)** on the branch: no sky, stream and halt moved, fences, forest, rises, bridge, window glow, deer, tree and stable fixes. Waiting for the owner's OK. Do not merge until approved.
+- Stage 2 built (29 Nov): no sky, stream and halt moved, fences, forest, rises, bridge, window glow, deer, tree and stable fixes.
+- Stage 2 fixes (30 Nov): tree kept dark green with distinct bulbs; stream given gentle bends. **Merged to main (30 Nov)** at the owner's request, so Vercel shows the new layout.
 
 ## Decisions
 - **Scale: zoom 2, chosen on the CRT (29 Nov).** 2 px per world unit, FRAME_W 160. This is the default. `?zoom=3` is kept only to look at detail close up.
@@ -25,16 +26,16 @@ Goal: live by 18 December 2026.
   - Left: pine forest, thinner with a ragged edge and mixed heights (4 tree shapes), running on past the frame edge. A cabin sits in a clear opening. 3 deer at the edge, apart from each other and well above the track.
   - Middle: the town. The church (spire against the snow), 4 houses, and the market square with room around it.
   - Right: the stable on its own broad rise, nothing in front of it. A farmhouse with a fenced field behind the stable, and a few trees.
-- **Stream position (29 Nov):** at the right edge of the safe area, centred on sx ~57 and ~7 screen units wide, so its far bank stays inside sx 64. It is 10 units wide in the world and 3 deep. The ice is darker and bluer than the road, so the two can't be confused. A few trees stand beyond it, seen on 16:9.
+- **Stream position (29-30 Nov):** near the right edge of the safe area, as a smooth curve swinging between sx 49.5 and 60.5 (about two gentle bends over the screen height), so it reads as water, not a stripe. It's ~7 screen units wide, so the far bank stays inside sx 64. The curve bows away from the farmhouse, passes to the right of the stable (never in front of it) and crosses the track at sx 55 under the bridge. It is 10 units wide in the world and 3 deep. The ice is darker and bluer than the road. A few trees stand beyond it, seen on 16:9.
 - **Fences:** posts and rails sit on the ground, and are skipped wherever they would cross the railway, road or stream.
 - **Railway.**
   - Straight, flat, across the lower part of the screen (sy -37), edge to edge; the train is seen side-on. No rails: gravel bed and sleepers.
   - Level crossing with the road at sx -12.
-  - Girder bridge over the stream at sx 57: stone abutments down to the ice, two deep iron girders, uprights and a top rail on the near one.
+  - Girder bridge over the stream at sx 55: stone abutments down to the ice, two deep iron girders, uprights and a top rail on the near one.
 - **Halt position (29 Nov):** right of centre, platform from sx -5 to 39 (centre 17), low and on the near side of the track. A shelter sits at sx ~42, just past where the train's front stops, so it shows with a train in. A nameboard is at the left end. It reads with and without a train, and sits inside the safe area, clear of the forest, the road crossing and the bridge.
 - **Timetable:** the train arrives from off screen, slows, stops at the halt for 9 s, leaves, then there's a quiet gap of 20-45 s. About 3 runs in 10 come from the other direction. The train casts no shadow.
 - **Square:** no well or fountain. The market: a big lit tree in the middle, 4 stalls on the two back edges, soft lamps on the square's left and right corners as seen on screen. The lamp behind the market was removed so the church door is clear.
-- **Market tree outshines the snow under it at night (29 Nov).** It's its own mesh with a night glow and dense bulbs. There's no glow pool at its foot, its real light is high and gentle, and the corner lamps and stall glows are softened. Measured in black and white at night: tree ~142 grey levels against ~103 for the snow under it.
+- **Market tree (30 Nov): dark green, distinct bright bulbs and star.** The night glow added on 29 Nov washed it out, so it was removed. The tree keeps its dark green, has little snow on its rim, and its bulbs are spaced so each reads on its own. The bulb colours are light tints, so they stay bright in black and white too; this applies to all fairy lights. No glow pool at its foot. Its real light stands out in the square, lighting the cobbles rather than the needles; the corner lamps and stall glows are soft. It's the brightest focal point through its bulbs and star, and reads as a dark shape against the snow. Measured in black and white at night: tree median ~37 grey levels against ~77 for the snow under it, with ~460 bulb pixels brighter than 170.
 - **Stable (29 Nov).** A gabled shed, not a gate: full back and side walls, an open front with a lintel, a straw floor. The back wall's inside face glows warm at night, so the figures and manger (near-black) read as silhouettes. Lantern and star.
 - **Window glow joins its window (29 Nov).** Each front window lights the wall below it, and a half-disc glow on the snow starts right at the wall. No snow is banked under windows.
 - **Church clock lit at night (29 Nov).** 4x4 faces on the two tower faces the camera sees, gold by day and pale lit at night, plus dimly lit belfry openings.
@@ -53,7 +54,7 @@ Goal: live by 18 December 2026.
 ## Next
 - Stage 2 of the new layout: owner to OK it.
 - By 18 Dec: overnight run test, live on Vercel.
-- Parked extras: villagers, skating pond, sleigh, quiet sound (off by default).
+- **Extras stay parked until the overnight test passes on real hardware (30 Nov):** villagers, skating pond, sleigh, quiet sound (off by default).
 
 ## To check
 - Houses at zoom 2 are ~34 px wide on the 320 base. Recheck in the new layout on the CRT.

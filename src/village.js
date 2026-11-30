@@ -38,17 +38,21 @@ const DIR = new THREE.Vector3(1, 0, -1).normalize(), ACROSS = new THREE.Vector3(
 // point on the track: `a` along it (equal to screen sx), `c` across it (+ toward the camera), height y
 const trackPt = (a, c = 0, y = 0) => new THREE.Vector3(UT / 2, y, UT / 2).addScaledVector(DIR, a).addScaledVector(ACROSS, c);
 const nearTrack = (x, z, m) => Math.abs(x + z - UT) * 0.7071 < m; // within m units of the track centre line
-const HALT_A = 15, CROSSING_A = -12, BRIDGE_A = 57;
+const HALT_A = 15, CROSSING_A = -12, BRIDGE_A = 55;
 
 const DARK = new THREE.Color(0x27344d), GLASS = new THREE.Color(0x8792ab), WARM = new THREE.Color(0xffb44a), LAMP = new THREE.Color(0xffd27a);
-const FAIRY = [0xff4b3e, 0xffc23d, 0x5ee07a, 0x5aa8ff, 0xfff0c8].map(c => new THREE.Color(c));
+// bulb colours: light tints, so each bulb is bright in black and white too, not just in colour
+const FAIRY = [0xff6a5c, 0xffd658, 0x8cf59c, 0x8cc6ff, 0xfff3d4].map(c => new THREE.Color(c));
 const CLOCK_DAY = new THREE.Color(0xd9c27a), CLOCK_NIGHT = new THREE.Color(0xfff2c8);
 const STABLE_DAY = new THREE.Color(C.timber2), STABLE_NIGHT = new THREE.Color(0xffa64a);
 
 // polylines in screen units, turned into world points
 const toWorld = pts => pts.map(([sx, sy]) => G(sx, sy));
-// the stream keeps to the right edge of the safe area (it is ~7 screen units wide)
-const STREAM = toWorld([[57, 70], [59, 50], [55, 32], [59, 14], [55, -4], [59, -20], [57, -30], [BRIDGE_A, TRACK_SY], [55, -50], [58, -75]]);
+// the stream keeps to the right edge of the safe area (it is ~7 screen units wide): a smooth curve swinging
+// sx 49.5..60.5, about two gentle bends over the screen height. Phased so it bows away from the farmhouse,
+// passes to the right of the stable (never in front of it) and crosses the track at the bridge.
+const streamSx = sy => BRIDGE_A + 5.5 * Math.sin(-(sy - TRACK_SY) * 0.075);
+const STREAM = toWorld(Array.from({ length: 41 }, (_, i) => { const sy = 80 - i * 4; return [streamSx(sy), sy]; }));
 const ROAD = toWorld([[-4, 14], [-2, 4], [-10, -16], [-12, -28], [CROSSING_A, TRACK_SY], [-18, -48], [-24, -75]]);
 function segDist(px, pz, pts) {
   let best = Infinity;
@@ -344,15 +348,15 @@ export function buildVillage(world) {
           const d = Math.abs(x + 0.5) + Math.abs(z + 0.5) + Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5));
           if (d > r * 2) continue;
           const outer = d > r * 2 - 2.4;
-          tv.set(PX + x, y, PZ + z, outer && step === 0 ? (rnd() < 0.25 ? C.snow : C.pine2) : (rnd() < 0.3 ? C.pine2 : C.pine));
+          tv.set(PX + x, y, PZ + z, outer && step === 0 ? (rnd() < 0.08 ? C.snow : C.pine2) : (rnd() < 0.3 ? C.pine2 : C.pine));
           if (outer && x + z >= -1) rim.push([PX + x, y, PZ + z]);
         }
         y++;
       }
     }
-    // dense lights on the rim the camera sees: the tree has to outshine the snow under it at night
+    // lights on the rim the camera sees, spaced so each bulb reads on its own against the dark green
     rim.forEach(([x, yy, z], i) => {
-      if (hash(x, z, yy) > 0.78) return;
+      if (hash(x, z, yy) > 0.5 || (x + yy + z) % 2) return;
       fairyM.push(new THREE.Matrix4().makeTranslation(x + 0.5, yy + 1.5, z + 0.5));
       fairyD.push(i);
     });
@@ -360,8 +364,8 @@ export function buildVillage(world) {
     treeMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: new THREE.Color(0x000000) });
     const m = tv.mesh(treeMat);
     world.add(m);
-    // no glow pool at its foot, and its real light high and gentle: the tree must outshine the snow under it
-    realLight(new THREE.Vector3(PX + 4, 18, PZ + 6), 70, 26);
+    // no glow pool at its foot; its real light stands out in the square, so it lights the cobbles, not the needles
+    realLight(new THREE.Vector3(PX + 9, 10, PZ + 9), 55, 22);
 
     const AWN = [[C.red, C.cream], [C.roofGreen, C.cream], [C.roofSlate, C.cream], [C.red, C.gold]];
     const GOODS = [C.gold, C.red, C.pine2, C.carriage];
@@ -658,7 +662,6 @@ export function buildVillage(world) {
         fairy.setColorAt(i, col.copy(DARK).lerp(FAIRY[fairyD[i] % FAIRY.length], Math.max(0.25, lampOn * twinkle)));
       }
       fairy.instanceColor.needsUpdate = true;
-      treeMat.emissive.setRGB(0.16 * lampOn, 0.24 * lampOn, 0.1 * lampOn); // the tree glows a little in its own lights
       bulbMat.color.copy(GLASS).lerp(LAMP, lampOn);
       lampPoolMat.color.setScalar(lampOn * 0.45);
       for (const l of lampLights) l.intensity = lampOn * l.userData.power;
