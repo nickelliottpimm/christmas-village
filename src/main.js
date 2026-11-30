@@ -51,10 +51,24 @@ function resize() {
     canvas.style.width = W * scale + 'px';
     canvas.style.height = H * scale + 'px';
   }
-  const upp = Math.max(FRAME_W / W, FRAME_H / H); // world units per pixel
-  camera.left = -W * upp / 2; camera.right = W * upp / 2;
-  camera.top = H * upp / 2; camera.bottom = -H * upp / 2;
+  upp = Math.max(FRAME_W / W, FRAME_H / H); // world units per pixel
+  setFrustum();
+}
+/* ---------- burn-in drift: the whole view wanders a few base pixels, slowly, in whole pixels ---------- */
+// The frustum shifts by an exact number of render pixels, so the picture moves by whole pixels and nothing shimmers.
+// +-3 px across and +-2 px up and down, on two slow incommensurate cycles (7 and 9 minutes): one 1-px move every
+// ~20-40 s on average. ?drift=0 (or the test hook) holds it still.
+const DRIFT_X = 3, DRIFT_Y = 2, DRIFT_TX = 420, DRIFT_TY = 540;
+let upp = 0.5, driftX = 0, driftY = 0, driftOn = q.get('drift') !== '0';
+function setFrustum() {
+  camera.left = (-W / 2 + driftX) * upp; camera.right = (W / 2 + driftX) * upp;
+  camera.top = (H / 2 + driftY) * upp; camera.bottom = (-H / 2 + driftY) * upp;
   camera.updateProjectionMatrix();
+}
+function drift(seconds) {
+  const x = driftOn ? Math.round(DRIFT_X * Math.sin(2 * Math.PI * seconds / DRIFT_TX)) : 0;
+  const y = driftOn ? Math.round(DRIFT_Y * Math.sin(2 * Math.PI * seconds / DRIFT_TY + 1)) : 0;
+  if (x !== driftX || y !== driftY) { driftX = x; driftY = y; setFrustum(); }
 }
 addEventListener('resize', resize);
 resize();
@@ -189,7 +203,8 @@ if (DEBUG) {
     el.textContent = `fps ${(n * 1000 / (now - since)).toFixed(1)}\n` +
       `draw calls ${calls} (with shadow pass ${peak})\ntriangles ${tris}\n` +
       `JS heap ${mem}, geometries ${m.geometries}, textures ${m.textures}\n` +
-      `running ${hms(now - start)}, day ${t.toFixed(3)}, train ${village.trainState().state}`;
+      `running ${hms(now - start)}, day ${t.toFixed(3)}, train ${village.trainState().state}\n` +
+      `drift ${driftX},${driftY} px, deer ${village.deerState().join(' ')}`;
     n = 0; since = now;
   };
 }
@@ -199,6 +214,7 @@ function frame(now) {
   if (dt < 1 / 31 || paused) return;
   last = now;
   step(Math.min(dt, 0.1));
+  drift(now / 1000);
   render();
 }
 for (let i = 0; i < 90; i++) step(1 / 30); // settle lights before first frame
@@ -232,14 +248,15 @@ addEventListener('keydown', e => {
 });
 document.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => actions[b.dataset.act]()));
 
+// buttons and cursor show on any input and hide after 3 s without it, in every mode (CRT, fullscreen, debug).
+// Going idle also drops focus from a clicked button, which would otherwise keep the bar showing.
 let idle;
 function wake() {
   document.body.classList.add('active');
   clearTimeout(idle);
-  idle = setTimeout(() => document.body.classList.remove('active'), 3000);
+  idle = setTimeout(() => { document.body.classList.remove('active'); document.activeElement?.blur?.(); }, 3000);
 }
-addEventListener('pointermove', wake);
-addEventListener('pointerdown', wake);
+for (const ev of ['pointermove', 'pointerdown', 'wheel', 'touchstart']) addEventListener(ev, wake, { passive: true });
 wake();
 
 // keep the screen on while it's running, where the browser allows it
@@ -251,6 +268,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) keep
 window.__village = {
   // hide falling snow and smoke (they are random), so two screenshots can be compared pixel for pixel
   calm: on => { snow.visible = !on; village.calm(on); },
+  drift: (on, x = 0, y = 0) => { driftOn = on; if (!on) { driftX = x; driftY = y; setFrustum(); } }, // hold still, or at an offset
+  deer: pose => village.setDeer(pose),
+  deerState: () => village.deerState(),
   pause: on => { paused = on; }, // stop the clock, so a screenshot shows exactly what set() left
   trainState: () => village.trainState(),
   train: f => village.setTrain(f), // 'halt' parks it at the halt, 'none' hides it, a number 0..1 runs it along the line

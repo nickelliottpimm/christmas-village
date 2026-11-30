@@ -18,7 +18,7 @@ const path = require('path');
     for (const [name, t, train, bw, safe] of list) {
       await p.evaluate(([t, train, bw, safe]) => {
         const v = window.__village;
-        v.pause(true); v.train(train); v.set(t);
+        v.pause(true); v.drift(false); v.train(train); v.set(t);
         document.getElementById('view').classList.toggle('bw', bw);
         document.getElementById('guide').hidden = !safe;
       }, [t, train, !!bw, !!safe]);

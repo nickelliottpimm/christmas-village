@@ -17,9 +17,9 @@ Read SCOPE.md before planning or building.
 - Code is in `src/`. `npm install && npm run build`, then check day, dusk and night.
 - Keys: N day/night, T fast time, S snow, B black and white, O safe area, C CRT stretch, F fullscreen. `?time=0.9` opens at night. `?crt=1` (or C, live, no reload) stretches the 4:3 picture for the RF modulator.
 - CRT shape rule: the picture fills the largest 16:9 area of the window, centred (each source pixel 4:3 wider than tall). Shape before even pixels: 1280x720 is exact (4x by 3x), 1920x1080 is 6x by 4.5x. Check with `tools/crt-check.js`.
-- `?debug=1` shows frame rate, draw calls, memory and time running. `?zoom=3` is for close inspection only; zoom 2 is the design scale (see SCOPE.md).
+- `?debug=1` shows frame rate, draw calls, memory, time running, the drift offset and the deer's states. `?drift=0` holds the burn-in drift still. `?zoom=3` is for close inspection only; zoom 2 is the design scale (see SCOPE.md).
 - Keep the draw-call budget in SCOPE.md: static scenery into the one static mesh, repeated lights as instanced meshes.
-- `tools/shots.js` makes the handoff screenshots, `tools/soak.js` measures draw calls and a simulated long run, `tools/crt-check.js` checks CRT mode against normal mode. All use the preinstalled Playwright: `NODE_PATH=$(npm root -g) node tools/shots.js . handoff`. They drive the page through `window.__village` (set, pause, calm, train, trainState, info, soak).
+- `tools/shots.js` makes the handoff screenshots, `tools/soak.js` measures draw calls and a simulated long run, `tools/crt-check.js` checks CRT mode against normal mode. All use the preinstalled Playwright: `NODE_PATH=$(npm root -g) node tools/shots.js . handoff`. `tools/deer-poses.js` makes the deer pose sheets and a frame sequence. They drive the page through `window.__village` (set, pause, calm, drift, deer, deerState, train, trainState, info, soak). Screenshot comparisons must hold the drift (`drift(false)`) and the deer (`deer(pose)`), which are random.
 - Files: `src/vox.js` mesher and palette, `src/village.js` the world (placed by screen position with `G(sx, sy)`), `src/main.js` renderer, sky, weather, loop, controls.
 - Record decisions in SCOPE.md.
 

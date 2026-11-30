@@ -2,7 +2,7 @@
 // area of the window, centred, and squeezed back to 4:3 it must match normal mode: we sample the centre of every
 // stretched source pixel and compare with the same pixel of a 960x720 normal-mode shot (3x).
 // Also checks the C key: switches live (no reload, same time of day) and updates the address.
-// Falling snow and smoke are hidden (they are random).
+// Falling snow and smoke are hidden, the drift held at 0 and the deer held in one pose (they are random).
 // usage (from the repo root, after npm run build): NODE_PATH=$(npm root -g) node tools/crt-check.js . [outdir]
 const { chromium } = require('playwright');
 const path = require('path');
@@ -18,7 +18,7 @@ const path = require('path');
     await p.goto(url + query);
     await p.waitForFunction(() => window.__village);
     await p.addStyleTag({ content: 'nav{display:none!important}' });
-    await p.evaluate(() => { const v = window.__village; v.pause(true); v.calm(true); v.train('halt'); v.set(0.5); });
+    await p.evaluate(() => { const v = window.__village; v.pause(true); v.drift(false); v.deer('up'); v.calm(true); v.train('halt'); v.set(0.5); });
     return p;
   };
   const pixels = async (p, file) => {

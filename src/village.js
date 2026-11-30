@@ -72,9 +72,9 @@ const STABLE_DAY = new THREE.Color(C.timber2), STABLE_NIGHT = new THREE.Color(0x
 // polylines in screen units, turned into world points
 const toWorld = pts => pts.map(([sx, sy]) => G(sx, sy));
 // the stream keeps to the right edge of the safe area (it is ~7 screen units wide): a smooth curve swinging
-// sx 49.5..60.5, about two gentle bends over the screen height. Phased so it bows away from the farmhouse,
+// sx 51..59, about two gentle bends over the screen height. Phased so it bows away from the farmhouse,
 // passes to the right of the stable (never in front of it) and crosses the track at the bridge.
-const streamSx = sy => BRIDGE_A + 5.5 * Math.sin(-(sy - trackSy(BRIDGE_A)) * 0.075);
+const streamSx = sy => BRIDGE_A + 4 * Math.sin(-(sy - trackSy(BRIDGE_A)) * 0.075); // +-4: far bank stays inside the safe area even at full burn-in drift
 const STREAM = toWorld(Array.from({ length: 41 }, (_, i) => { const sy = 80 - i * 4; return [streamSx(sy), sy]; }));
 // the road: from the church down past the market, over the level crossing (left of the halt), off the bottom
 const ROAD = toWorld([[-4, 14], [-2, 4], [-10, -16], [-22, -24], [CROSSING_A, trackSy(CROSSING_A)], [-38, -55], [-44, -80]]);
@@ -162,10 +162,10 @@ export function buildVillage(world) {
   const [PX, PZ] = G(0, -6).map(v => v & ~1);   // market square centre (even, to sit on ground cells)
   const [CHX, CHZ] = G(-6, 18);                 // church (nave centre)
   const [STX, STZ] = G(34, -10);                // stable, on its rise
-  const CABIN = [-56, 14];                      // forest cabin (screen)
+  const CABIN = [-52, 14];                      // forest cabin (screen)
   const [PDX, PDZ] = G(12, -55);                // small frozen pond, in the quiet foreground below the halt
   // deer at the forest edge, above the track (bases at sy >= -20), well apart from each other and the houses
-  const DEER = [[-46, -2, 0, { stag: true }], [-39, -12, 0, { graze: true }], [-56, -12, 2, {}]]; // all well above the track
+  const DEER = [[-48, -1, 0, { stag: true }], [-37, -14, 0, { graze: true }], [-54, -13, 2, {}]]; // all well above the track, inside the safe area even at full drift
   // broad, gentle rises: [x, z, radius, height]; flat on top over the inner 45%
   const RISES = [[STX, STZ, 24, 4], [...G(24, 46), 26, 3], [...G(-34, 44), 22, 3], [...G(26, -58), 24, 3]];
 
@@ -462,19 +462,19 @@ export function buildVillage(world) {
     realLight(at(6, 4, 5).clone(), 45, 16);
   }
 
-  /* ---------- deer at the forest edge, in open snow, clear of the track and each other ---------- */
-  function deer(cx, cz, rot, { graze = false, stag = false } = {}) {
-    const { box } = model(cx, cz, rot, groundY(cx, cz));
-    box(0, 0, 0, 1, 2, 1, C.deer); box(4, 0, 0, 5, 2, 1, C.deer);
-    box(0, 3, 0, 5, 5, 1, C.deer);
-    box(-1, 4, 0, -1, 5, 1, C.cream); box(0, 4, 0, 0, 5, 1, C.cream);
-    if (graze) { box(6, 1, 0, 7, 4, 1, C.deer); box(7, 0, 0, 8, 1, 1, C.deer2); }
-    else {
-      box(5, 6, 0, 6, 7, 1, C.deer); box(6, 8, 0, 8, 9, 1, C.deer2);
-      if (stag) { box(6, 10, -1, 7, 10, 2, C.deer2); box(6, 11, -1, 7, 11, -1, C.deer2); box(6, 11, 2, 7, 11, 2, C.deer2); }
-    }
-  }
-  for (const [sx, sy, rot, opt] of DEER) { const [x, z] = G(sx, sy); deer(x, z, rot, opt); }
+  /* ---------- deer at the forest edge: animated, each on its own timing (see runDeer) ---------- */
+  // Pose parts are shared geometries, drawn as instanced meshes with one instance per deer; a part not in use is
+  // hidden with a zero-scale matrix. Models are built along +x, 2 wide, centred on the body (origin under it).
+  const deerPart = fill => { const v = new Vox(); fill(v); const g = v.mesh().geometry; g.translate(-3, 0, -1); return g; };
+  const DEER_GEO = {
+    body: deerPart(v => { v.box(0, 3, 0, 5, 5, 1, C.deer); v.box(-1, 4, 0, 0, 5, 1, C.cream); }),   // pale rump patch
+    legs: deerPart(v => { v.box(0, 0, 0, 1, 2, 1, C.deer); v.box(4, 0, 0, 5, 2, 1, C.deer); }),
+    stride: deerPart(v => { v.box(-1, 0, 0, 0, 0, 1, C.deer); v.box(0, 1, 0, 1, 2, 1, C.deer); v.box(5, 0, 0, 6, 0, 1, C.deer); v.box(4, 1, 0, 5, 2, 1, C.deer); }),
+    up: deerPart(v => { v.box(5, 6, 0, 6, 7, 1, C.deer); v.box(6, 8, 0, 8, 9, 1, C.deer2); }),     // neck up, head
+    down: deerPart(v => { v.box(6, 1, 0, 7, 4, 1, C.deer); v.box(7, 0, 0, 8, 1, 1, C.deer2); }),   // neck down, nose in the snow
+    antUp: deerPart(v => { v.box(6, 10, -1, 7, 10, 2, C.deer2); v.box(6, 11, -1, 7, 11, -1, C.deer2); v.box(6, 11, 2, 7, 11, 2, C.deer2); }),
+    antDown: deerPart(v => { v.box(7, 2, -1, 8, 2, 2, C.deer2); v.box(7, 3, -1, 8, 3, -1, C.deer2); v.box(7, 3, 2, 8, 3, 2, C.deer2); }),
+  };
 
   /* ---------- snowman, in town ---------- */
   function ball(cx, cz, y0, h, r, col) {
@@ -562,6 +562,73 @@ export function buildVillage(world) {
     m.instanceColor = null; m.castShadow = m.receiveShadow = true;
     world.add(m);
   });
+
+  /* ---------- deer: instanced pose parts and their behaviour ---------- */
+  const deerMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const DEER_N = DEER.length, PATCH = 2.5; // each deer stays within PATCH units of home (its patch of open snow)
+  const deerMesh = {};
+  for (const k in DEER_GEO) {
+    const m = new THREE.InstancedMesh(DEER_GEO[k], deerMat, DEER_N);
+    m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; // moving: no cast shadow (shadows redraw at 2 Hz)
+    world.add(m); deerMesh[k] = m;
+  }
+  const herd = DEER.map(([sx, sy, rot, opt], i) => {
+    const [x, z] = G(sx, sy);
+    return { hx: x, hz: z, hdir: rot, x, z, dir: rot, stag: !!opt.stag, state: ['graze', 'up', 'look'][i % 3], t: 1.5 + i * 1.3,
+      look: 0, walkLeft: 0, legT: 0, forced: false };
+  });
+  const ZERO = new THREE.Matrix4().makeScale(0, 0, 0), dM = new THREE.Matrix4(), hM = new THREE.Matrix4(), pM = new THREE.Matrix4();
+  const dQ = new THREE.Quaternion(), dV = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1), PIVOT = new THREE.Vector3(2.5, 6, 0);
+  const STEP = [[1, 0], [0, -1], [-1, 0], [0, 1]]; // world step for facing 0..3 (+x, -z, -x, +z)
+  const LOOK = [0.75, 0, -0.75, 0];                  // head turn while looking round: left, ahead, right, ahead
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const inPatch = (d, x, z) => Math.abs(x - d.hx) <= PATCH && Math.abs(z - d.hz) <= PATCH;
+  function nextState(d) {
+    if (d.state === 'graze') { d.state = 'up'; d.t = rand(1, 2.5); }
+    else if (d.state === 'up') {
+      const r = Math.random();
+      if (r < 0.45) { d.state = 'look'; d.t = rand(2.4, 4); }
+      else if (r < 0.75) {
+        // a few steps along the way it faces, if there's room in the patch; otherwise turn round (or aside) first
+        const [ax, az] = STEP[d.dir];
+        if (!inPatch(d, d.x + ax * 3, d.z + az * 3)) d.dir = inPatch(d, d.x - ax * 3, d.z - az * 3) ? (d.dir + 2) % 4 : (d.dir + 1) % 4;
+        d.state = 'walk'; d.walkLeft = rand(2, 4.5); d.t = 99;
+      } else { d.state = 'graze'; d.t = rand(3, 7); }
+    } else if (d.state === 'look') { d.state = Math.random() < 0.5 ? 'graze' : 'up'; d.t = d.state === 'graze' ? rand(3, 7) : rand(1, 2); }
+    else { d.state = 'up'; d.t = rand(1, 2); } // stopped walking: stand a moment
+  }
+  function runDeer(dt) {
+    for (let i = 0; i < DEER_N; i++) {
+      const d = herd[i];
+      if (!d.forced) {
+        d.t -= dt;
+        if (d.state === 'walk') {
+          const [ax, az] = STEP[d.dir], v = Math.min(1.6 * dt, d.walkLeft);
+          if (inPatch(d, d.x + ax * v, d.z + az * v)) { d.x += ax * v; d.z += az * v; d.walkLeft -= v; } else d.walkLeft = 0;
+          d.legT += dt;
+          if (d.walkLeft <= 0) nextState(d);
+        } else if (d.t <= 0) nextState(d);
+      }
+      // looking: the head turns in fixed steps (left, ahead, right, ahead), so it reads and doesn't shimmer
+      d.look = d.state === 'look' || d.state === 'lookL' || d.state === 'lookR'
+        ? (d.state === 'lookL' ? 0.75 : d.state === 'lookR' ? -0.75 : LOOK[Math.floor(d.t / 0.7) % 4]) : 0;
+      const head = d.state === 'graze' ? 'down' : 'up', walking = d.state === 'walk';
+      const stride = walking && Math.floor(d.legT / 0.28) % 2 === 1;
+      dM.compose(dV.set(d.x, groundY(d.x, d.z), d.z), dQ.setFromAxisAngle(UP, d.dir * Math.PI / 2), ONE);
+      deerMesh.body.setMatrixAt(i, dM);
+      deerMesh.legs.setMatrixAt(i, stride ? ZERO : dM);
+      deerMesh.stride.setMatrixAt(i, stride ? dM : ZERO);
+      // head-up matrix: turned about the neck base by d.look
+      hM.copy(dM).multiply(pM.makeTranslation(PIVOT.x, PIVOT.y, PIVOT.z)).multiply(pM.makeRotationY(d.look))
+        .multiply(pM.makeTranslation(-PIVOT.x, -PIVOT.y, -PIVOT.z));
+      deerMesh.up.setMatrixAt(i, head === 'up' ? hM : ZERO);
+      deerMesh.down.setMatrixAt(i, head === 'down' ? dM : ZERO);
+      deerMesh.antUp.setMatrixAt(i, d.stag && head === 'up' ? hM : ZERO);
+      deerMesh.antDown.setMatrixAt(i, d.stag && head === 'down' ? dM : ZERO);
+    }
+    for (const k in deerMesh) deerMesh[k].instanceMatrix.needsUpdate = true;
+  }
+  runDeer(0);
 
   /* ---------- instanced lights ---------- */
   const additive = map => new THREE.MeshBasicMaterial({ map, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -690,6 +757,15 @@ export function buildVillage(world) {
       placeTrain();
     },
     trainState: () => ({ ...train }),
+    // test hook: force every deer into a pose ('graze', 'up', 'lookL', 'lookR', 'walk' = mid-stride), or 'free'
+    setDeer(pose) {
+      for (const d of herd) {
+        if (pose === 'free') { d.forced = false; d.state = 'up'; d.t = 1; continue; }
+        d.forced = true; d.state = pose; d.x = d.hx; d.z = d.hz; d.dir = d.hdir; d.legT = 0.3; // back home, facing its home way
+      }
+      runDeer(0);
+    },
+    deerState: () => herd.map(d => d.state),
     calm(on) { smoke.visible = !on; },
     update(t, dt) {
       elapsed += dt;
@@ -732,6 +808,7 @@ export function buildVillage(world) {
       glassMat.color.copy(DARK).lerp(WARM, lampOn);
 
       runTrain(dt);
+      runDeer(dt);
 
       const trainVisible = train.state !== 'gap';
       for (let i = 0; i < nPuffs; i++) {
