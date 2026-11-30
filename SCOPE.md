@@ -12,7 +12,7 @@ Goal: live by 18 December 2026.
 - Stage 2 built (29 Nov): no sky, stream and halt moved, fences, forest, rises, bridge, window glow, deer, tree and stable fixes.
 - Stage 2 fixes (30 Nov): tree kept dark green with distinct bulbs; stream given gentle bends. Merged to main (30 Nov), so Vercel shows the new layout.
 - CRT button and shape fix, more tree bulbs, softer stable glow (30 Nov). Merged to main.
-- Curved railway, halt at its low point, quiet foreground (30 Nov), on branch `claude/curved-railway`. Waiting for the owner's OK before merging.
+- Curved railway, halt at its low point, quiet foreground (30 Nov). **Approved**, carriage stepping kept as is. Pond given a defined edge, foreground fence dropped, pine moved off the platform. Merged to main.
 
 ## Decisions
 - **Scale: zoom 2, chosen on the CRT (29 Nov).** 2 px per world unit, FRAME_W 160. This is the default. `?zoom=3` is kept only to look at detail close up.
@@ -29,7 +29,7 @@ Goal: live by 18 December 2026.
   - Left: pine forest, thinner with a ragged edge and mixed heights (4 tree shapes), running on past the frame edge. A cabin sits in a clear opening. 3 deer at the edge, apart from each other and well above the track. The railway comes out of the forest low on the left.
   - Middle: the town. The church (spire against the snow), 4 houses, and the market square with room around it.
   - Right: the stable on its own broad rise, nothing in front of it. A farmhouse with a fenced field behind the stable, and a few trees.
-  - Foreground, below the track: quiet, low detail only. 3 small pines, a short fence and a small frozen pond (slightly lighter ice than the stream, 1 deep). Nothing brighter or busier than the market, and nothing crossing the track, road or stream.
+  - Foreground, below the track: quiet, low detail only. 3 small pines (kept clear of the halt platform) and a small frozen pond: a clear oval of light ice with a darker rim, 1 deep. No fence there (there's no room for one inside the safe area without crowding the platform). Nothing brighter or busier than the market, and nothing crossing the track, road or stream.
   - The market is the centre of the picture: the square sits at the middle of the frame, with the track's dip framing it from below.
 - **Stream position (29-30 Nov):** near the right edge of the safe area, as a smooth curve swinging between sx 49.5 and 60.5 (about two gentle bends over the screen height), so it reads as water, not a stripe. It's ~7 screen units wide, so the far bank stays inside sx 64. The curve bows away from the farmhouse, passes to the right of the stable (never in front of it) and crosses the track at sx 55 under the bridge. It is 10 units wide in the world and 3 deep. The ice is darker and bluer than the road. A few trees stand beyond it, seen on 16:9.
 - **Fences:** posts and rails sit on the ground, and are skipped wherever they would cross the railway, road or stream.
@@ -39,7 +39,7 @@ Goal: live by 18 December 2026.
   - No rails: gravel bed and sleepers.
   - Level crossing with the road at sx -32, left of the halt, so a train standing at the halt never blocks it.
   - Girder bridge over the stream at sx 55 (track at sy ~-31 there): stone abutments down to the ice, two deep iron girders, uprights and a top rail on the near one. The stream's curve is anchored to cross there.
-  - Carriages look jagged on the steeper parts: at 320x240 a slightly tilted straight edge (the cream stripe, the roof line) can only step 1 px at a time. Level near the halt, they're clean. Options, not yet decided: accept it, flatten the curve, or snap carriage headings to a few fixed angles.
+  - Carriages step on the steeper parts: at 320x240 a slightly tilted straight edge (the cream stripe, the roof line) can only step 1 px at a time. Level near the halt, they're clean. **Decided (30 Nov): keep the stepping.**
 - **Halt position (30 Nov):** at the curve's low point, centred at sx 4, inside the safe area. The platform follows the curve on the near side of the track, low, with a cream edge line, from 20 units left to 24 right of the halt. The shelter sits just past where the train's front stops, so it shows with a train in; the nameboard is at the left end. It reads with and without a train.
 - **Timetable:** the train arrives from off screen, slows, stops at the halt for 9 s, leaves, then there's a quiet gap of 20-45 s. About 3 runs in 10 come from the other direction. The train casts no shadow.
 - **Square:** no well or fountain. The market: a big lit tree in the middle, 4 stalls on the two back edges, soft lamps on the square's left and right corners as seen on screen. The lamp behind the market was removed so the church door is clear.
@@ -60,7 +60,6 @@ Goal: live by 18 December 2026.
 - **`?debug=1`:** an overlay with frame rate, draw calls (with and without the shadow pass), triangles, JS heap, geometries and textures, time running, time of day and train state.
 
 ## Next
-- Owner to look at the curved railway on `claude/curved-railway` and decide on the carriage jaggedness; then merge.
 - Overnight run on the real TV: `?debug=1`, with `?crt=1` through the modulator. Note frame rate, memory and running time in the morning. Needed by 18 Dec.
 - Live on Vercel by 18 Dec: `main` deploys. Check the deployed build after each merge.
 - **Extras stay parked until the overnight test passes on real hardware (30 Nov):** villagers, skating pond, sleigh, quiet sound (off by default), a train journey continuing off screen.

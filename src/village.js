@@ -185,7 +185,10 @@ export function buildVillage(world) {
       col = rim ? C.rim : hash(i, j, 7) < 0.18 ? C.snow2 : hash(i, j, 8) < 0.45 ? C.cobble2 : C.cobble;
     }
     if (segDist(x, z, STREAM) < 5) { t = -4; col = hash(i, j, 9) < 0.25 ? C.ice2 : C.ice; } // 10 wide, 3 deep
-    if (Math.hypot((x - PDX) * 1.2, z - PDZ) < 7) { t = -2; col = hash(i, j, 10) < 0.25 ? C.ice : C.pond; }  // pond, 1 deep
+    { // pond: a clear oval of light ice with a darker rim, so its edge reads; 1 deep
+      const d = Math.hypot((x - PDX) * 0.8, (z - PDZ) * 0.8);
+      if (d < 7) { t = -2; col = d > 5.2 ? C.ice : C.pond; }
+    }
     top.set(key(i, j), t);
     colorAt.set(key(i, j), col);
   }
@@ -225,7 +228,7 @@ export function buildVillage(world) {
   for (const [sx, sy, s] of [[-36, 52, 2], [-22, 58, 1], [22, 54, 3], [34, 44, 0], [46, 58, 2], [10, 62, 1], [-44, 36, 3],
     [40, 36, 1], [26, 30, 0], [-20, 4, 0], [48, 0, 2], [30, -26, 0], [-30, 64, 0], [52, 46, 0],
     [74, 10, 1], [88, -22, 0], [96, 30, 2], [80, 52, 0], [92, -52, 1], [104, 0, 3], // beyond the stream, seen on 16:9
-    [-12, -56, 0], [38, -62, 0], [48, -56, 1]]) { // the quiet foreground below the track: small pines only
+    [-24, -60, 0], [38, -62, 0], [48, -56, 1]]) { // the quiet foreground below the track: small pines, clear of the platform
     const [x, z] = G(sx, sy);
     if (!blocked(x, z)) tree(x, z, s);
   }
@@ -503,7 +506,6 @@ export function buildVillage(world) {
   }
   { const [x, z] = G(30, 14); fence(x, z, 22, true); }   // field below the farmhouse, behind the stable
   { const [x, z] = G(30, 14); fence(x, z, 16, false); }
-  { const [x, z] = G(22, -60); fence(x, z, 10, true); }   // short fence in the foreground, by the pond
 
   world.add(stat.mesh());
 
