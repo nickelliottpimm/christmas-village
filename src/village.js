@@ -44,7 +44,7 @@ const DARK = new THREE.Color(0x27344d), GLASS = new THREE.Color(0x8792ab), WARM 
 // bulb colours: light tints, so each bulb is bright in black and white too, not just in colour
 const FAIRY = [0xff6a5c, 0xffd658, 0x8cf59c, 0x8cc6ff, 0xfff3d4].map(c => new THREE.Color(c));
 const CLOCK_DAY = new THREE.Color(0xd9c27a), CLOCK_NIGHT = new THREE.Color(0xfff2c8);
-const STABLE_DAY = new THREE.Color(C.timber2), STABLE_NIGHT = new THREE.Color(0xffa64a);
+const STABLE_DAY = new THREE.Color(C.timber2), STABLE_NIGHT = new THREE.Color(0xc8702e); // a deep warm glow: enough to silhouette the figures, well below the tree
 
 // polylines in screen units, turned into world points
 const toWorld = pts => pts.map(([sx, sy]) => G(sx, sy));
@@ -337,7 +337,7 @@ export function buildVillage(world) {
   /* ---------- Christmas market: big lit tree (its own mesh, so it can glow), 4 stalls, corner lamps ---------- */
   let treeMat;
   {
-    const tv = new Vox(), rim = [];
+    const tv = new Vox(), rim = new Map(); // tier -> exposed rim cells the camera sees
     tv.box(PX - 1, 0, PZ - 1, PX, 2, PZ, C.trunk);
     let y = 3;
     for (let k = 5; k >= 1; k--) {
@@ -349,17 +349,25 @@ export function buildVillage(world) {
           if (d > r * 2) continue;
           const outer = d > r * 2 - 2.4;
           tv.set(PX + x, y, PZ + z, outer && step === 0 ? (rnd() < 0.08 ? C.snow : C.pine2) : (rnd() < 0.3 ? C.pine2 : C.pine));
-          if (outer && x + z >= -1) rim.push([PX + x, y, PZ + z]);
+          if (step === 0 && d > r * 2 - 2 && x + z >= -1) { // top not covered by the layer above
+            if (!rim.has(k)) rim.set(k, []);
+            rim.get(k).push([PX + x, y, PZ + z, Math.atan2(z + 0.5, x + 0.5)]);
+          }
         }
         y++;
       }
     }
-    // lights on the rim the camera sees, spaced so each bulb reads on its own against the dark green
-    rim.forEach(([x, yy, z], i) => {
-      if (hash(x, z, yy) > 0.5 || (x + yy + z) % 2) return;
-      fairyM.push(new THREE.Matrix4().makeTranslation(x + 0.5, yy + 1.5, z + 0.5));
-      fairyD.push(i);
-    });
+    // bulbs spread evenly round each tier's rim (in angle order), every 2nd cell on the wide lower tiers,
+    // sparser higher up; each sits clear of its neighbours so it reads on its own against the dark green
+    let n = 0;
+    for (const [k, cells] of rim) {
+      const every = k >= 3 ? 2 : 3;
+      cells.sort((a, b) => a[3] - b[3]).forEach(([x, yy, z], i) => {
+        if ((i + k) % every) return;
+        fairyM.push(new THREE.Matrix4().makeTranslation(x + 0.5, yy + 1.5, z + 0.5));
+        fairyD.push(n++);
+      });
+    }
     bulbM.push(new THREE.Matrix4().makeTranslation(PX, y + 1, PZ)); // star
     treeMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: new THREE.Color(0x000000) });
     const m = tv.mesh(treeMat);
@@ -420,8 +428,8 @@ export function buildVillage(world) {
     bulbM.push(new THREE.Matrix4().makeTranslation(lantern.x, lantern.y, lantern.z));
     const star = at(6, roof(3) + 4, 3.5);
     bulbM.push(new THREE.Matrix4().makeTranslation(star.x, star.y, star.z));
-    groundGlow(at(6, 0, 11), 16, 10, y0);
-    realLight(at(6, 4, 5).clone(), 90, 22);
+    groundGlow(at(6, 0, 9.5), 7, 5, y0);        // soft: the tree stays the brightest thing; the lit back wall does the work
+    realLight(at(6, 4, 5).clone(), 45, 16);
   }
 
   /* ---------- deer at the forest edge, in open snow, clear of the track and each other ---------- */

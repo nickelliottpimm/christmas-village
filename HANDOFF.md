@@ -1,40 +1,44 @@
 # Handoff
 
-Branch: `claude/awesome-mendel-8cir66`. **Merged into `main`** at your request (fast-forward), so Vercel shows the new layout. The previous `main` was step 3 (`588b920`) if you need to go back.
+Branch: `claude/awesome-mendel-8cir66`. **Merged into `main`** (fast-forward): no errors in any run.
 
 ## Screenshots (`handoff/`)
-- Asked for: `day.png`, `night.png`, `bw-day.png`, `bw-night.png` (960x720 = 3x the 320x240 base).
-- Also there: `dusk.png`, `safe.png` (safe-area guide on), `wide-16x9-day.png`, `wide-16x9-night.png`, `halt-empty-day.png`, `halt-empty-night.png`, `crt-1280x720.png`.
+- Asked for: `night.png`, `bw-night.png`, `crt-1280x720.png`, `crt-1920x1080.png`.
+- Both CRT shots squeezed to 4:3, as the modulator does, to check the proportions: `crt-1280x720-squeezed-4x3.png`, `crt-1920x1080-squeezed-4x3.png`.
+- Also refreshed: `day.png`, `dusk.png`, `bw-day.png`, `safe.png`, `wide-16x9-*.png`, `halt-empty-*.png`.
 
 ## What changed
-1. **Tree: dark green, distinct bright bulbs and star.**
-   - The pale look came from the night glow I added last round, which lifted every needle toward pale green; I removed it. Less snow on its rim, too.
-   - The bulbs are spaced so each one reads on its own against the dark green.
-   - The bulb colours are now light tints (red, gold, green, blue, warm white), so they also read bright in black and white. This changes all fairy lights, including those on the houses and stalls.
-   - Its real light now stands out in the square, so it lights the cobbles rather than the needles. Still no glow pool at its foot.
-   - Measured in `bw-night.png`: tree median ~37 grey levels against ~77 for the snow under it, so it reads as a dark shape on the snow, with ~460 bulb pixels brighter than 170. The star and bulbs make it the brightest focal point in the square.
-2. **Stream: gentle bends.**
-   - It's now a smooth curve swinging between sx 49.5 and 60.5, about two gentle bends over the screen height, still inside the safe area (far bank within sx 64).
-   - It bows away from the farmhouse and passes to the right of the stable, never in front of it.
-   - It crosses the track at sx 55, and the bridge moved there with it.
-   - The field fence still stops short of it, and the trees near it still skip it.
-3. **SCOPE.md:** extras stay parked until the overnight test passes on real hardware. The tree and stream decisions are updated.
+1. **C key and "C: CRT stretch" button.** Switches CRT mode on and off live: no reload, and the time of day carries on. It also updates the address (adds or removes `?crt=1`), so a reload keeps the mode. `?crt=1` still works on its own.
+2. **CRT shape fix.**
+   - The picture now fills the largest 16:9 area of the window, centred.
+   - At 1280x720 it is still exact, 4x across and 3x down.
+   - At 1920x1080 it's now 6x by 4.5x, the correct 1.333 stretch, where before it was 6x by 4x (1.5, too wide). Rows there alternate 4 and 5 px tall, which is the trade for the right shape.
+   - The safe-area guide stretches with it.
+3. **Tree bulbs.**
+   - Bulbs are now spread evenly round each tier in angle order: every 2nd rim cell on the wide lower tiers, sparser near the top.
+   - They sit only on rim cells whose tops show, so none are hidden.
+   - The needles are still dark green (median ~38 grey levels in B&W at night).
+4. **Stable.**
+   - The glow on the snow is about a quarter of the area it was, its real light is at half power, and the back wall glows a deeper warm orange.
+   - The figures still read as dark silhouettes against it.
+   - Measured in B&W at night with no falling snow: the tree has ~1150 pixels brighter than 180, against ~680 for the stable and its glow, in a box nearly twice the size. The tree is clearly the brightest focal point.
+5. **SCOPE.md and CLAUDE.md:** the C key and the CRT shape rule are recorded.
 
 ## Checked
-- `npm run build` works. No console errors in the screenshot run, the CRT check or the soak.
-- `?crt=1` still matches normal mode pixel for pixel (0 of 691,200 differ).
-- 40-minute simulated soak: heap ~19.3 MB, object counts constant.
-- Draw calls and triangles are unchanged from stage 2 (24-28 plain, 37-41 with the shadow pass, ~222k triangles plain).
+- `npm run build` works. No console errors in the screenshot run or `tools/crt-check.js`.
+- **`tools/crt-check.js`** (rewritten for the new rule):
+  - 1280x720: canvas 0,0,1280,720, scale 4 x 3.
+  - 1920x1080: canvas 0,0,1920,1080, scale 6 x 4.5.
+  - Both give a pixel aspect of 1.3333, and squeezed back to 4:3 all 76,800 source pixels match normal mode.
+  - C key: on gives `?crt=1` and fills 1280; off gives an empty query and back to normal. The page did not reload (a marker set before the key presses survived).
+- Draw calls and triangles: unchanged apart from ~20 more tree bulbs, which add nothing (they're instanced).
 
 ## Not checked
-- Nothing seen on the CRT.
-- Real frame rate on your machine. The load is the same as stage 2.
-- The Vercel deploy itself: I pushed `main`, but I can't see the Vercel project to confirm it built.
-
-## Next
-- Overnight run on the real TV with `?debug=1` (and `?crt=1` through the modulator). Note the frame rate, memory and running time in the morning.
-- Extras stay parked until that passes.
+- On the TV and modulator. The 4.5x vertical scale at 1920x1080 gives slightly uneven rows; whether the CRT shows that is for you to judge.
+- The Vercel deploy itself: `main` is pushed, but I can't see the Vercel project.
+- I didn't run the soak this time. Nothing that runs per frame changed apart from the C key handler.
+- Pre-existing and unrelated: in normal mode at 1280x720 the canvas is 1281 px wide, because of whole-pixel rounding. It's been that way all along.
 
 ## Questions for you
-1. Is the tree right now: dark enough, with bright enough bulbs?
-2. Do the stream's bends read as water on the CRT?
+1. At 1920x1080 through the modulator, are the uneven rows visible? If so, 1280x720 output is the exact option.
+2. Is the stable's glow now right, or should it go dimmer still?

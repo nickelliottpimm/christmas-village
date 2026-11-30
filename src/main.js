@@ -5,9 +5,10 @@ const q = new URLSearchParams(location.search);
 // Zoom 2 (2 px per world unit, FRAME_W 160) was chosen on the CRT. ?zoom=3 is kept only for
 // looking at detail close up: the layout is planned for zoom 2 and is cropped at zoom 3.
 const ZOOM = q.get('zoom') === '3' ? 3 : 2;
-// ?crt=1: the same 320x240 4:3 picture, stretched to fill a 16:9 output with no side bars
-// (the RF modulator squeezes it back to 4:3). Whole-pixel scales per axis: exact at 1280x720 (4x across, 3x down).
-const CRT = q.get('crt') === '1';
+// CRT stretch (?crt=1, or the C key): the same 320x240 4:3 picture, stretched to fill the largest 16:9 area of
+// the window, centred; the RF modulator squeezes it back to 4:3. Shape comes before even pixels: 1280x720 is
+// exact (4x across, 3x down), 1920x1080 is 6x by 4.5x (rows alternate 4 and 5 px).
+let crt = q.get('crt') === '1';
 const DEBUG = q.get('debug') === '1'; // ?debug=1: frame rate, draw calls, memory, time running
 
 /* ---------- renderer: low-res, integer-scaled ---------- */
@@ -34,15 +35,16 @@ const FRAME_W = 320 / ZOOM, FRAME_H = FRAME_W * 0.75;
 let W = 320, H = 240;
 function resize() {
   const vw = Math.max(1, innerWidth), vh = Math.max(1, innerHeight);
-  if (CRT) {
+  if (crt) {
     W = 320; H = 240;
     renderer.setSize(W, H, false);
-    const sx = Math.max(1, Math.floor(vw / 320)), sy = Math.max(1, Math.floor(vh / 240));
-    canvas.style.width = 320 * sx + 'px';
-    canvas.style.height = 240 * sy + 'px';
+    const w = Math.round(Math.min(vw, vh * 16 / 9)), h = Math.round(w * 9 / 16); // largest 16:9 area
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
     // the safe-area guide is 80% of the picture, stretched with it
-    Object.assign(guide.style, { width: 256 * sx + 'px', height: 192 * sy + 'px', aspectRatio: 'auto' });
+    Object.assign(guide.style, { width: Math.round(w * 0.8) + 'px', height: Math.round(h * 0.8) + 'px', aspectRatio: 'auto' });
   } else {
+    Object.assign(guide.style, { width: '', height: '', aspectRatio: '' });
     const scale = Math.max(1, Math.floor(Math.min(vw / 320, vh / 240)));
     W = Math.ceil(vw / scale); H = Math.ceil(vh / scale);
     renderer.setSize(W, H, false);
@@ -209,13 +211,20 @@ const actions = {
   snow: () => { snowing = !snowing; snowTimer = 90; },
   bw: () => { canvas.classList.toggle('bw'); },
   safe: () => { guide.hidden = !guide.hidden; },
+  crt: () => { // live: no reload, the time of day carries on; the address keeps it for the next reload
+    crt = !crt;
+    const u = new URL(location.href);
+    if (crt) u.searchParams.set('crt', '1'); else u.searchParams.delete('crt');
+    history.replaceState(null, '', u.href);
+    resize();
+  },
   full: () => {
     const el = document.documentElement;
     if (document.fullscreenElement) document.exitFullscreen();
     else el.requestFullscreen?.().catch(() => {});
   },
 };
-const keymap = { t: 'fast', n: 'jump', s: 'snow', b: 'bw', o: 'safe', f: 'full' };
+const keymap = { t: 'fast', n: 'jump', s: 'snow', b: 'bw', o: 'safe', f: 'full', c: 'crt' };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const a = keymap[e.key.toLowerCase()];

@@ -1,5 +1,8 @@
-// Checks ?crt=1: at 1280x720 the picture fills the screen, and a screenshot squeezed to 960x720
-// matches normal mode at 960x720 pixel for pixel. Falling snow and smoke are hidden (they are random).
+// Checks CRT stretch (?crt=1 / C key). For 1280x720 and 1920x1080: the 4:3 picture must fill the largest 16:9
+// area of the window, centred, and squeezed back to 4:3 it must match normal mode: we sample the centre of every
+// stretched source pixel and compare with the same pixel of a 960x720 normal-mode shot (3x).
+// Also checks the C key: switches live (no reload, same time of day) and updates the address.
+// Falling snow and smoke are hidden (they are random).
 // usage (from the repo root, after npm run build): NODE_PATH=$(npm root -g) node tools/crt-check.js . [outdir]
 const { chromium } = require('playwright');
 const path = require('path');
@@ -8,44 +11,56 @@ const path = require('path');
   const url = `file://${path.resolve(repo)}/dist/index.html`;
   const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'] });
   const errs = [];
-  const grab = async (query, width, height, file) => {
+  const open = async (query, width, height) => {
     const p = await b.newPage({ viewport: { width, height } });
     p.on('pageerror', e => errs.push(String(e)));
     p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
     await p.goto(url + query);
     await p.waitForFunction(() => window.__village);
     await p.addStyleTag({ content: 'nav{display:none!important}' });
-    const info = await p.evaluate(() => {
-      const v = window.__village;
-      v.pause(true); v.calm(true); v.set(0.5); v.train(0.1); v.set(0.5);
-      const c = document.getElementById('view').getBoundingClientRect();
-      const g = document.getElementById('guide'); g.hidden = false;
-      const r = g.getBoundingClientRect(); g.hidden = true;
-      return { canvas: [c.left, c.top, c.width, c.height], guide: [r.left, r.top, r.width, r.height], buffer: [document.getElementById('view').width, document.getElementById('view').height] };
-    });
+    await p.evaluate(() => { const v = window.__village; v.pause(true); v.calm(true); v.train('halt'); v.set(0.5); });
+    return p;
+  };
+  const pixels = async (p, file) => {
     const shot = await p.screenshot({ path: file && path.join(out, file) });
-    // read back raw pixels in the page for comparison
-    const px = await p.evaluate(async b64 => {
+    return p.evaluate(async b64 => {
       const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
       const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
       const x = c.getContext('2d'); x.drawImage(img, 0, 0);
       return Array.from(x.getImageData(0, 0, img.width, img.height).data);
     }, shot.toString('base64'));
-    await p.close();
-    return { info, px, width, height };
   };
-  const crt = await grab('?crt=1', 1280, 720, 'crt-1280x720.png');
-  const normal = await grab('', 960, 720, null);
-  // squeeze 1280 -> 960 by nearest neighbour: each 4-px column block becomes 3 px, all from the same source pixel
-  let diff = 0;
-  for (let y = 0; y < 720; y++) for (let x = 0; x < 960; x++) {
-    const sx = Math.floor((x + 0.5) * 4 / 3), a = (y * 1280 + sx) * 4, bb = (y * 960 + x) * 4;
-    for (let k = 0; k < 3; k++) if (crt.px[a + k] !== normal.px[bb + k]) { diff++; break; }
+  const rect = p => p.evaluate(() => { const r = document.getElementById('view').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
+
+  const normal = await open('', 960, 720);
+  const ref = await pixels(normal, null); // 3x: source pixel (i, j) centre at (3i+1, 3j+1)
+  await normal.close();
+  for (const [W, H] of [[1280, 720], [1920, 1080]]) {
+    const p = await open('?crt=1', W, H);
+    const r = await rect(p);
+    const w = Math.round(Math.min(W, H * 16 / 9)), h = Math.round(w * 9 / 16);
+    const want = [(W - w) / 2, (H - h) / 2, w, h];
+    const px = await pixels(p, `crt-${W}x${H}.png`);
+    let diff = 0;
+    for (let j = 0; j < 240; j++) for (let i = 0; i < 320; i++) {
+      const sx = Math.floor(r[0] + (i + 0.5) * r[2] / 320), sy = Math.floor(r[1] + (j + 0.5) * r[3] / 240);
+      const a = (sy * W + sx) * 4, c = ((3 * j + 1) * 960 + 3 * i + 1) * 4;
+      for (let k = 0; k < 3; k++) if (px[a + k] !== ref[c + k]) { diff++; break; }
+    }
+    const sx = r[2] / 320, sy = r[3] / 240;
+    console.log(`${W}x${H}: canvas ${r.join(',')} (want ${want.join(',')}), scale ${sx} x ${sy}, ` +
+      `pixel aspect ${(sx / sy).toFixed(4)} (4:3 stretch = 1.3333), squeezed to 4:3: ${diff} of 76800 source pixels differ`);
+    await p.close();
   }
-  console.log('crt canvas', JSON.stringify(crt.info));
-  console.log('normal canvas', JSON.stringify(normal.info));
-  console.log(`fills 1280x720: ${crt.info.canvas.join(',') === '0,0,1280,720'}`);
-  console.log(`squeezed crt vs normal: ${diff} of ${960 * 720} pixels differ`);
+  // C key: live switch, time of day kept, address updated
+  const p = await open('', 1280, 720);
+  await p.evaluate(() => { window.__mark = 1; });
+  const t0 = await p.evaluate(() => window.__village.info() && document.getElementById('view').getBoundingClientRect().width);
+  await p.keyboard.press('c');
+  const on = await p.evaluate(() => [location.search, document.getElementById('view').getBoundingClientRect().width, window.__mark]);
+  await p.keyboard.press('c');
+  const off = await p.evaluate(() => [location.search, document.getElementById('view').getBoundingClientRect().width, window.__mark]);
+  console.log(`C key: normal width ${t0} -> on ${JSON.stringify(on)} -> off ${JSON.stringify(off)} (__mark 1 = no reload)`);
   console.log('errors:', JSON.stringify(errs));
   await b.close();
 })();

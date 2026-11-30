@@ -37,6 +37,7 @@ const path = require('path');
   ]);
   await shoot('', { width: 1280, height: 720 }, [['wide-16x9-day', 0.5, 'halt'], ['wide-16x9-night', 0.92, 'halt']]);
   await shoot('?crt=1', { width: 1280, height: 720 }, [['crt-1280x720', 0.92, 'halt', 0, 1]]);
+  await shoot('?crt=1', { width: 1920, height: 1080 }, [['crt-1920x1080', 0.92, 'halt', 0, 1]]);
   console.log('frame', JSON.stringify(info));
   console.log('errors:', JSON.stringify(errs));
   await b.close();
