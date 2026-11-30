@@ -32,13 +32,36 @@ export function G(sx, sy, y = 0) {
 }
 const screenOf = (x, z, y = 0) => [(x - z) * SXK, (y - 7) * CY - (x + z) * K];
 
-const TRACK_SY = -37;
-const UT = ((0 - 7) * CY - TRACK_SY) / K; // x + z along the track centre line
-const DIR = new THREE.Vector3(1, 0, -1).normalize(), ACROSS = new THREE.Vector3(1, 0, 1).normalize();
-// point on the track: `a` along it (equal to screen sx), `c` across it (+ toward the camera), height y
-const trackPt = (a, c = 0, y = 0) => new THREE.Vector3(UT / 2, y, UT / 2).addScaledVector(DIR, a).addScaledVector(ACROSS, c);
-const nearTrack = (x, z, m) => Math.abs(x + z - UT) * 0.7071 < m; // within m units of the track centre line
-const HALT_A = 15, CROSSING_A = -12, BRIDGE_A = 55;
+// The railway: a shallow S-curve on level ground, given as screen height against screen x. Level and horizontal
+// beyond |sx| 100 (it runs on off both screen edges), out of the forest on the left at sy -24, dipping to sy -42
+// just right of centre (in front of the market, where the halt is), climbing gently to sy -22 on the right
+// and over the stream on the bridge.
+const smooth = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+const TRACK_LEFT = -24, TRACK_LOW = -42, TRACK_RIGHT = -22, TRACK_LOW_SX = 4;
+const trackSy = sx => sx < TRACK_LOW_SX ? TRACK_LEFT + (TRACK_LOW - TRACK_LEFT) * smooth(-100, TRACK_LOW_SX, sx)
+  : TRACK_LOW + (TRACK_RIGHT - TRACK_LOW) * smooth(TRACK_LOW_SX, 100, sx);
+const HALT_A = TRACK_LOW_SX, CROSSING_A = -32, BRIDGE_A = 55; // screen x of the halt, the road crossing, the bridge
+// the centre line in the world, sampled every 1 unit of screen x, with arc length along it
+const Gf = (sx, sy) => { const v = sx / SXK, u = (-7 * CY - sy) / K; return [(u + v) / 2, (u - v) / 2]; };
+const TRACK_PTS = [], TRACK_S = [];
+for (let a = -340, len = 0; a <= 340; a++) {
+  const p = Gf(a, trackSy(a)), q = TRACK_PTS[TRACK_PTS.length - 1];
+  if (q) len += Math.hypot(p[0] - q[0], p[1] - q[1]);
+  TRACK_PTS.push(p); TRACK_S.push(len);
+}
+const TRACK_LEN = TRACK_S[TRACK_S.length - 1];
+const sAt = a => TRACK_S[Math.round(a) + 340]; // arc length at screen x a
+// position and heading at arc length s, offset c across the track (+ toward the camera)
+function trackFrame(s, c = 0) {
+  s = Math.min(TRACK_LEN, Math.max(0, s));
+  let lo = 0, hi = TRACK_S.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (TRACK_S[m] <= s) lo = m; else hi = m; }
+  const [ax, az] = TRACK_PTS[lo], [bx, bz] = TRACK_PTS[hi], f = (s - TRACK_S[lo]) / (TRACK_S[hi] - TRACK_S[lo] || 1);
+  const l = Math.hypot(bx - ax, bz - az), tx = (bx - ax) / l, tz = (bz - az) / l; // tangent; across is (-tz, tx)
+  return { x: ax + (bx - ax) * f - tz * c, z: az + (bz - az) * f + tx * c, angle: Math.atan2(-tz, tx) };
+}
+const TRACK_LINE = TRACK_PTS.filter((_, i) => i % 6 === 0); // coarse, for distance tests
+const nearTrack = (x, z, m) => segDist(x, z, TRACK_LINE) < m;
 
 const DARK = new THREE.Color(0x27344d), GLASS = new THREE.Color(0x8792ab), WARM = new THREE.Color(0xffb44a), LAMP = new THREE.Color(0xffd27a);
 // bulb colours: light tints, so each bulb is bright in black and white too, not just in colour
@@ -51,9 +74,10 @@ const toWorld = pts => pts.map(([sx, sy]) => G(sx, sy));
 // the stream keeps to the right edge of the safe area (it is ~7 screen units wide): a smooth curve swinging
 // sx 49.5..60.5, about two gentle bends over the screen height. Phased so it bows away from the farmhouse,
 // passes to the right of the stable (never in front of it) and crosses the track at the bridge.
-const streamSx = sy => BRIDGE_A + 5.5 * Math.sin(-(sy - TRACK_SY) * 0.075);
+const streamSx = sy => BRIDGE_A + 5.5 * Math.sin(-(sy - trackSy(BRIDGE_A)) * 0.075);
 const STREAM = toWorld(Array.from({ length: 41 }, (_, i) => { const sy = 80 - i * 4; return [streamSx(sy), sy]; }));
-const ROAD = toWorld([[-4, 14], [-2, 4], [-10, -16], [-12, -28], [CROSSING_A, TRACK_SY], [-18, -48], [-24, -75]]);
+// the road: from the church down past the market, over the level crossing (left of the halt), off the bottom
+const ROAD = toWorld([[-4, 14], [-2, 4], [-10, -16], [-22, -24], [CROSSING_A, trackSy(CROSSING_A)], [-38, -55], [-44, -80]]);
 function segDist(px, pz, pts) {
   let best = Infinity;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -139,8 +163,9 @@ export function buildVillage(world) {
   const [CHX, CHZ] = G(-6, 18);                 // church (nave centre)
   const [STX, STZ] = G(34, -10);                // stable, on its rise
   const CABIN = [-56, 14];                      // forest cabin (screen)
+  const [PDX, PDZ] = G(12, -55);                // small frozen pond, in the quiet foreground below the halt
   // deer at the forest edge, above the track (bases at sy >= -20), well apart from each other and the houses
-  const DEER = [[-46, -2, 0, { stag: true }], [-39, -12, 0, { graze: true }], [-54, -22, 2, {}]];
+  const DEER = [[-46, -2, 0, { stag: true }], [-39, -12, 0, { graze: true }], [-56, -12, 2, {}]]; // all well above the track
   // broad, gentle rises: [x, z, radius, height]; flat on top over the inner 45%
   const RISES = [[STX, STZ, 24, 4], [...G(24, 46), 26, 3], [...G(-34, 44), 22, 3], [...G(26, -58), 24, 3]];
 
@@ -160,6 +185,7 @@ export function buildVillage(world) {
       col = rim ? C.rim : hash(i, j, 7) < 0.18 ? C.snow2 : hash(i, j, 8) < 0.45 ? C.cobble2 : C.cobble;
     }
     if (segDist(x, z, STREAM) < 5) { t = -4; col = hash(i, j, 9) < 0.25 ? C.ice2 : C.ice; } // 10 wide, 3 deep
+    if (Math.hypot((x - PDX) * 1.2, z - PDZ) < 7) { t = -2; col = hash(i, j, 10) < 0.25 ? C.ice : C.pond; }  // pond, 1 deep
     top.set(key(i, j), t);
     colorAt.set(key(i, j), col);
   }
@@ -197,8 +223,9 @@ export function buildVillage(world) {
   }
   // scattered across the top so the snow isn't blank, round the town and on the right. None behind the spire.
   for (const [sx, sy, s] of [[-36, 52, 2], [-22, 58, 1], [22, 54, 3], [34, 44, 0], [46, 58, 2], [10, 62, 1], [-44, 36, 3],
-    [40, 36, 1], [26, 30, 0], [-20, 4, 0], [10, -24, 1], [48, 0, 2], [30, -26, 0], [-30, 64, 0], [52, 46, 0],
-    [74, 10, 1], [88, -22, 0], [96, 30, 2], [80, 52, 0], [92, -52, 1], [104, 0, 3]]) { // the last row: beyond the stream, seen on 16:9
+    [40, 36, 1], [26, 30, 0], [-20, 4, 0], [48, 0, 2], [30, -26, 0], [-30, 64, 0], [52, 46, 0],
+    [74, 10, 1], [88, -22, 0], [96, 30, 2], [80, 52, 0], [92, -52, 1], [104, 0, 3], // beyond the stream, seen on 16:9
+    [-12, -56, 0], [38, -62, 0], [48, -56, 1]]) { // the quiet foreground below the track: small pines only
     const [x, z] = G(sx, sy);
     if (!blocked(x, z)) tree(x, z, s);
   }
@@ -476,38 +503,52 @@ export function buildVillage(world) {
   }
   { const [x, z] = G(30, 14); fence(x, z, 22, true); }   // field below the farmhouse, behind the stable
   { const [x, z] = G(30, 14); fence(x, z, 16, false); }
+  { const [x, z] = G(22, -60); fence(x, z, 10, true); }   // short fence in the foreground, by the pond
 
   world.add(stat.mesh());
 
-  /* ---------- railway: bed, bridge, halt, crossing (one merged mesh) + sleepers (instanced) ---------- */
-  const trackRot = Q.clone().setFromAxisAngle(UP, Math.PI / 4); // local +x along the track
-  const along = (a, c, y, w, h, d, color) => colorBox(w, h, d, color, new THREE.Matrix4().compose(trackPt(a, c, y), trackRot, S.set(1, 1, 1)));
+  /* ---------- railway: bed, bridge, halt, crossing (one merged mesh) + sleepers (instanced), all along the curve ---------- */
+  const HALT_S = sAt(HALT_A), BRIDGE_S = sAt(BRIDGE_A), CROSS_S = sAt(CROSSING_A);
+  // a box at arc length s, turned to the track there; w runs along the track, d across it
+  const part = (s, c, y, w, h, d, color) => {
+    const f = trackFrame(s, c);
+    return colorBox(w, h, d, color, new THREE.Matrix4().compose(V.set(f.x, y, f.z), Q.setFromAxisAngle(UP, f.angle), S.set(1, 1, 1)));
+  };
+  // a run of short boxes from s0 to s1 that follows the curve
+  const strip = (s0, s1, c, y, h, d, color, step = 3) => {
+    const out = [];
+    for (let s = s0; s < s1; s += step) out.push(part(s + step / 2, c, y, step + 0.4, h, d, color));
+    return out;
+  };
   const trackParts = [
-    along(0, 0, 0.2, 640, 0.4, 7, C.ballast),                                     // bed, edge to edge and beyond
+    ...strip(0, TRACK_LEN, 0, 0.2, 0.4, 7, C.ballast),                           // bed, edge to edge and beyond
     // bridge over the stream: stone abutments down to the ice, two deep iron girders, uprights on the near one
-    along(BRIDGE_A - 7.5, 0, -1.4, 4, 3.2, 11, C.stone2), along(BRIDGE_A + 7.5, 0, -1.4, 4, 3.2, 11, C.stone2),
-    along(BRIDGE_A - 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone), along(BRIDGE_A + 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone),
-    along(BRIDGE_A, -4.3, -0.4, 15, 3, 1.2, C.iron), along(BRIDGE_A, 4.3, -0.4, 15, 3, 1.2, C.iron),
-    ...[-6, -3, 0, 3, 6].map(o => along(BRIDGE_A + o, 4.9, 0.4, 1, 2.4, 0.4, C.post)),
-    along(BRIDGE_A, 4.3, 1.4, 15, 0.6, 1.4, C.post),                              // top rail of the near girder
-    // halt: low platform on the near side (sx -5..39), a shelter just past where the train's front stops
-    // (so it shows with a train in), a nameboard at the left end. Clear of the road crossing and the bridge.
-    along(HALT_A + 2, 6, 0.4, 44, 0.8, 4.4, C.stone),
-    along(HALT_A + 2, 4.1, 0.85, 44, 0.15, 0.7, C.cream),                         // platform edge line
-    along(HALT_A + 27, 7.8, 3, 6, 4.8, 0.8, C.timber2),                           // shelter back wall
-    along(HALT_A + 24.6, 5, 2.8, 1.2, 4.4, 1.2, C.timber), along(HALT_A + 29.4, 5, 2.8, 1.2, 4.4, 1.2, C.timber),
-    along(HALT_A + 27, 6.4, 5.4, 8, 0.8, 4.4, C.roofBrown), along(HALT_A + 27, 6.4, 6.1, 7, 0.6, 3.8, C.snow),
-    along(HALT_A - 19, 7.4, 2.2, 1, 3.6, 0.8, C.post), along(HALT_A - 13, 7.4, 2.2, 1, 3.6, 0.8, C.post),
-    along(HALT_A - 16, 7.4, 4.4, 8, 2, 0.6, C.cream),                             // nameboard
-    along(HALT_A - 16, 7.5, 4.4, 6, 0.8, 0.6, C.roofSlate),                       // its lettering band
-    along(CROSSING_A, 0, 0.45, 7, 0.3, 7.4, C.timber2),                           // level crossing planks
+    part(BRIDGE_S - 7.5, 0, -1.4, 4, 3.2, 11, C.stone2), part(BRIDGE_S + 7.5, 0, -1.4, 4, 3.2, 11, C.stone2),
+    part(BRIDGE_S - 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone), part(BRIDGE_S + 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone),
+    part(BRIDGE_S, -4.3, -0.4, 15, 3, 1.2, C.iron), part(BRIDGE_S, 4.3, -0.4, 15, 3, 1.2, C.iron),
+    ...[-6, -3, 0, 3, 6].map(o => part(BRIDGE_S + o, 4.9, 0.4, 1, 2.4, 0.4, C.post)),
+    part(BRIDGE_S, 4.3, 1.4, 15, 0.6, 1.4, C.post),                              // top rail of the near girder
+    // halt at the low point: low platform on the near side following the curve, a shelter just past where the
+    // train's front stops (so it shows with a train in), a nameboard at the left end
+    ...strip(HALT_S - 20, HALT_S + 24, 6, 0.4, 0.8, 4.4, C.stone),
+    ...strip(HALT_S - 20, HALT_S + 24, 4.1, 0.85, 0.15, 0.7, C.cream),          // platform edge line
+    part(HALT_S + 27, 7.8, 3, 6, 4.8, 0.8, C.timber2),                           // shelter back wall
+    part(HALT_S + 24.6, 5, 2.8, 1.2, 4.4, 1.2, C.timber), part(HALT_S + 29.4, 5, 2.8, 1.2, 4.4, 1.2, C.timber),
+    part(HALT_S + 27, 6.4, 5.4, 8, 0.8, 4.4, C.roofBrown), part(HALT_S + 27, 6.4, 6.1, 7, 0.6, 3.8, C.snow),
+    part(HALT_S - 19, 7.4, 2.2, 1, 3.6, 0.8, C.post), part(HALT_S - 13, 7.4, 2.2, 1, 3.6, 0.8, C.post),
+    part(HALT_S - 16, 7.4, 4.4, 8, 2, 0.6, C.cream),                             // nameboard
+    part(HALT_S - 16, 7.5, 4.4, 6, 0.8, 0.6, C.roofSlate),                       // its lettering band
+    part(CROSS_S, 0, 0.45, 7, 0.3, 7.4, C.timber2),                              // level crossing planks
   ];
   const trackMesh = new THREE.Mesh(mergeGeometries(trackParts), new THREE.MeshLambertMaterial({ vertexColors: true }));
   trackMesh.receiveShadow = true; trackMesh.castShadow = true;
   world.add(trackMesh);
-  { const p = trackPt(HALT_A + 20, 7.2); lamp(Math.round(p.x), Math.round(p.z), false); } // platform lamp, by the shelter
+  { const f = trackFrame(HALT_S + 20, 7.2); lamp(Math.round(f.x), Math.round(f.z), false); } // platform lamp, by the shelter
   const sleeperM = [];
-  for (let a = -318; a <= 318; a += 4) if (Math.abs(a - CROSSING_A) > 4) sleeperM.push(new THREE.Matrix4().compose(trackPt(a, 0, 0.5), trackRot, S.set(1, 1, 1)));
+  for (let s = 2; s < TRACK_LEN; s += 4) if (Math.abs(s - CROSS_S) > 4) {
+    const f = trackFrame(s);
+    sleeperM.push(new THREE.Matrix4().compose(V.set(f.x, 0.5, f.z), Q.setFromAxisAngle(UP, f.angle), S.set(1, 1, 1)));
+  }
   const sleepers = instanced(colorBox(2, 0.4, 6, 0xffffff, new THREE.Matrix4()), new THREE.MeshLambertMaterial({ color: C.timber }), sleeperM);
   sleepers.instanceColor = null; sleepers.receiveShadow = true;
   world.add(sleepers);
@@ -573,16 +614,20 @@ export function buildVillage(world) {
     world.add(m);
   }
   // timetable: arrive from off screen, stop at the halt, leave, quiet gap; sometimes the other way
-  const MAXV = 12, ACC = 2.5, DWELL = 9, OFF = 260, OFFS = [0, -12, -23, -34];
-  const train = { state: 'gap', timer: 4, dir: 1, a: -OFF, v: 0 };
+  // train.a is the loco's arc length along the line; the carriages sit at their own arc lengths, so each one
+  // follows the curve. Off screen means past screen x +-170 (beyond even a 21:9 picture).
+  const MAXV = 12, ACC = 2.5, DWELL = 9, OFFS = [0, -12, -23, -34];
+  const S_LEFT = sAt(-170), S_RIGHT = sAt(170), entry = dir => (dir > 0 ? S_LEFT - 10 : S_RIGHT + 10);
+  const train = { state: 'gap', timer: 4, dir: 1, a: S_LEFT, v: 0 };
   const locoChimney = new THREE.Vector3();
   function placeTrain() {
     const vis = train.state !== 'gap';
     for (const m of trainParts) m.visible = vis;
     if (!vis) return;
-    Q.setFromAxisAngle(UP, train.dir > 0 ? Math.PI / 4 : Math.PI * 1.25);
     for (let i = 0; i < OFFS.length; i++) {
-      M.compose(trackPt(train.a + train.dir * OFFS[i], 0, 0.4), Q, S.set(1, 1, 1));
+      const f = trackFrame(train.a + train.dir * OFFS[i]);
+      Q.setFromAxisAngle(UP, f.angle + (train.dir > 0 ? 0 : Math.PI));
+      M.compose(V.set(f.x, 0.4, f.z), Q, S.set(1, 1, 1));
       if (i === 0) { locoMesh.matrix.copy(M); locoGlassMesh.matrix.copy(M); locoChimney.set(4, 8.5, 0).applyMatrix4(M); }
       else { carMesh.setMatrixAt(i - 1, M); carGlassMesh.setMatrixAt(i - 1, M); }
     }
@@ -592,9 +637,9 @@ export function buildVillage(world) {
     const T = train;
     if (T.state === 'gap') {
       T.timer -= dt;
-      if (T.timer <= 0) { T.dir = Math.random() < 0.7 ? 1 : -1; T.a = -T.dir * OFF; T.v = MAXV; T.state = 'in'; }
+      if (T.timer <= 0) { T.dir = Math.random() < 0.7 ? 1 : -1; T.a = entry(T.dir); T.v = MAXV; T.state = 'in'; }
     } else if (T.state === 'in') {
-      const stopA = HALT_A + T.dir * 17, dist = (stopA - T.a) * T.dir; // train centred on the platform
+      const stopA = HALT_S + T.dir * 17, dist = (stopA - T.a) * T.dir; // train centred on the platform
       T.v = Math.max(0.6, Math.min(MAXV, Math.sqrt(2 * ACC * Math.max(0, dist))));
       T.a += T.dir * Math.min(T.v * dt, Math.max(0, dist));
       if (dist <= 0.01) { T.state = 'dwell'; T.timer = DWELL; T.v = 0; }
@@ -604,7 +649,7 @@ export function buildVillage(world) {
     } else {
       T.v = Math.min(MAXV, T.v + ACC * dt);
       T.a += T.dir * T.v * dt;
-      if (T.a * T.dir > OFF + 40) { T.state = 'gap'; T.timer = 20 + Math.random() * 25; }
+      if (T.dir > 0 ? T.a > S_RIGHT + 50 : T.a < S_LEFT - 50) { T.state = 'gap'; T.timer = 20 + Math.random() * 25; }
     }
     placeTrain();
   }
@@ -633,11 +678,13 @@ export function buildVillage(world) {
   let lampOn = 0, elapsed = 0;
   const col = new THREE.Color();
   return {
-    // test hooks: 'halt' parks the train at the halt; 'none' hides it; a number puts it that far along (0..1) heading right
+    // test hooks: 'halt' parks the train at the halt; 'steep' parks it on the steepest part of the curve (right of
+    // the halt, climbing toward the bridge); 'none' hides it; a number 0..1 runs it from the left edge to the right
     setTrain(f) {
-      if (f === 'halt') Object.assign(train, { state: 'dwell', timer: 1e9, dir: 1, a: HALT_A + 17 });
+      if (f === 'halt') Object.assign(train, { state: 'dwell', timer: 1e9, dir: 1, a: HALT_S + 17 });
+      else if (f === 'steep') Object.assign(train, { state: 'dwell', timer: 1e9, dir: 1, a: sAt(70) });
       else if (f === 'none') Object.assign(train, { state: 'gap', timer: 1e9 });
-      else Object.assign(train, { state: 'out', dir: 1, v: MAXV, a: -OFF + f * 2 * OFF });
+      else Object.assign(train, { state: 'out', dir: 1, v: MAXV, a: S_LEFT + f * (S_RIGHT - S_LEFT) });
       placeTrain();
     },
     trainState: () => ({ ...train }),
