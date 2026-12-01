@@ -177,7 +177,8 @@ function step(dt) {
 /* ---------- loop, capped at 30fps ---------- */
 let last = performance.now(), frames = 0, paused = false;
 function render() {
-  if (frames++ % SHADOW_EVERY === 0) renderer.shadowMap.needsUpdate = true;
+  // shadows are redrawn every 15 frames, but every frame while a trip glides the view (they'd lag otherwise)
+  if (frames++ % SHADOW_EVERY === 0 || village.panning) renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);
   if (DEBUG) debugTick();
 }
@@ -204,7 +205,8 @@ if (DEBUG) {
       `draw calls ${calls} (with shadow pass ${peak})\ntriangles ${tris}\n` +
       `JS heap ${mem}, geometries ${m.geometries}, textures ${m.textures}\n` +
       `running ${hms(now - start)}, day ${t.toFixed(3)}, train ${village.trainState().state}\n` +
-      `drift ${driftX},${driftY} px, deer ${village.deerState().join(' ')}`;
+      `drift ${driftX},${driftY} px, deer ${village.deerState().join(' ')}\n` +
+      `trip ${(ts => ts.active ? 'on, view at ' + ts.camX + ', chunks ' + ts.chunks.join(' ') : ts.want ? 'requested' : 'off')(village.tripState())}`;
     n = 0; since = now;
   };
 }
@@ -218,6 +220,7 @@ function frame(now) {
   render();
 }
 for (let i = 0; i < 90; i++) step(1 / 30); // settle lights before first frame
+renderer.compile(scene, camera); // compile every shader now, so none compiles mid-trip
 requestAnimationFrame(frame);
 
 /* ---------- controls ---------- */
@@ -227,6 +230,7 @@ const actions = {
   snow: () => { snowing = !snowing; snowTimer = 90; },
   bw: () => { canvas.classList.toggle('bw'); },
   safe: () => { guide.hidden = !guide.hidden; },
+  trip: () => { village.requestTrip(); }, // travel test: the next train out to the right takes a trip
   crt: () => { // live: no reload, the time of day carries on; the address keeps it for the next reload
     crt = !crt;
     const u = new URL(location.href);
@@ -240,7 +244,7 @@ const actions = {
     else el.requestFullscreen?.().catch(() => {});
   },
 };
-const keymap = { t: 'fast', n: 'jump', s: 'snow', b: 'bw', o: 'safe', f: 'full', c: 'crt' };
+const keymap = { t: 'fast', n: 'jump', s: 'snow', b: 'bw', o: 'safe', f: 'full', c: 'crt', j: 'trip' };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const a = keymap[e.key.toLowerCase()];
@@ -270,6 +274,8 @@ window.__village = {
   calm: on => { snow.visible = !on; village.calm(on); },
   drift: (on, x = 0, y = 0) => { driftOn = on; if (!on) { driftX = x; driftY = y; setFrustum(); } }, // hold still, or at an offset
   deer: pose => village.setDeer(pose),
+  trip: () => village.requestTrip(),
+  tripState: () => village.tripState(),
   deerState: () => village.deerState(),
   pause: on => { paused = on; }, // stop the clock, so a screenshot shows exactly what set() left
   trainState: () => village.trainState(),
@@ -292,8 +298,9 @@ window.__village = {
     const n = Math.round(seconds * 30);
     for (let i = 0; i < n; i++) {
       let a = performance.now(); step(1 / 30); sMs += performance.now() - a;
-      if (i % every === 0) { a = performance.now(); render(); rMs += performance.now() - a; renders++; }
+      // every = 0: step only, no rendering
+      if (every && i % every === 0) { a = performance.now(); render(); rMs += performance.now() - a; renders++; }
     }
-    return { stepMs: sMs / n, renderMs: rMs / renders, t };
+    return { stepMs: sMs / n, renderMs: renders ? rMs / renders : 0, t };
   },
 };

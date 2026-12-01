@@ -1,53 +1,71 @@
 # Handoff
 
-- **`main` = curved railway** (`55fe62b`), merged after the foreground fixes.
-- **New branch: `claude/deer-drift`**, pushed, **not merged**: the deer animation, the burn-in drift and the idle-hide fix.
+Branch: **`claude/travel-test`**, pushed, **not merged**. It's built on `claude/deer-drift` (also not merged), because the test has to keep burn-in drift working and drift lives there. Merging this branch brings the deer and drift too. `main` is still the curved railway (`55fe62b`).
 
-## 1. Foreground (now in `main`)
-- **Pond:** a clear oval of light ice with a darker rim, so its edge reads in colour and in black and white.
-- **Fence:** dropped. There's no room inside the safe area below the halt without crowding the platform.
-- **Pine:** the one below the halt nameboard moved left, so the platform has open snow round it.
+## The travel test (rough)
+- **When:** now and then (1 in 4 departures to the right), or on demand with **J** (new "J: journey" button). J brings a train in from the left if the line is empty; it stops at the halt, then leaves on the trip.
+- **The route** (screen units along the line):
+  - village (0)
+  - dense woods (170-570)
+  - an empty placeholder scene with a halt at 670, where the train stops 9 s
+  - dense woods (770-1170)
+  - the village again at 1340, arriving from the left; the train stops at the halt there
+  - then the normal timetable carries on
+  - A trip takes about 3 minutes.
+- **The track** is one unbroken line: the village's S-curve, level through the woods, easing from the right-hand level to the left-hand level out of sight in the second woods.
+- **The glide:** same camera angle, sideways. The whole scene slides under the fixed camera, so the snow, sun and shadows stay centred.
+  - It moves in whole render pixels. Per frame in a trip the view moved 0 px (2991 frames) or 1 px (2672 frames), and 2 px only 4 times, so there's no shimmer.
+  - The one big step is the invisible shift home at the end.
+- **Loading only what's near the screen:**
+  - The trip is built in 100-unit chunks (track, trees, the halt) when within 290 units of the view, one per frame, and disposed beyond 360. At most 6 exist at once; off-screen chunks are culled.
+  - Off screen, the village's meshes are hidden but its lights stay on, so no shader recompiles.
+  - While the view is in the placeholder scene, the village is moved ahead to wait one loop on.
+  - On arrival everything shifts back by 1340 in one frame, and nothing visible changes (compare `trip-5-arriving.png` and `trip-6-home.png`).
+- **Shader hitches:** every shader is compiled at load, so none compiles mid-trip.
+- **Drift and CRT:** both work during trips (drift moves the frustum, the trip moves the scene). The CRT check still matches normal mode pixel for pixel at 1280x720 and 1920x1080.
+- **Shadows:**
+  - They redraw every frame while the view glides, so village shadows don't slide.
+  - The trip's woods trees and track cast none, to keep that affordable; the dense woods read fine without them.
 
-## 2. Deer (branch)
-- **What each deer does:** grazes (head down), lifts its head, looks around, and now and then walks a few steps and stops, each on its own random timing.
-  - Looking: the head turns about 43 degrees left and right in fixed steps, so it reads and doesn't shimmer.
-  - Walking: the legs alternate standing and striding every 0.28 s, at 1.6 units a second, along the world axes only, so the voxels stay crisp.
-- **Where they can go:** each deer stays within 2.5 units of its home, inside its own patch of open snow. The patches are far above the track and apart, so they never cross the track or merge.
-- **How it's built:** shared pose parts (body, standing legs, striding legs, head up, head down, stag antlers up and down), one instanced mesh each, one instance per deer, 7 draw calls in all. All matrices are preallocated, and I removed one per-frame array I'd introduced. The deer cast no shadow, because shadows only redraw twice a second, too slowly for movement.
-- **Screenshots:**
-  - `handoff/deer-poses.png`: the five poses (graze, head up, look left, look right, mid-stride), in colour (top) and black and white (bottom), at 3x the 320x240 base.
-  - `handoff/deer-sequence-40s.png`: free running, one frame every 2 simulated seconds for 40 s. Poses, facings and positions change on separate timings, and the three stay apart in every frame.
+## Screenshots (`handoff/`)
+- `trip-loop-sheet.png`: the full loop at a glance. The stages are also separate: `trip-1-leaving` to `trip-6-home`, 960x720 = 3x the 320x240 base. The time of day moves on during the trip, so they run from day to night.
+- `trip-crt-woods.png`: CRT mode at 1280x720 in the woods.
+- The usual set (day, dusk, night, black and white, CRT plus squeezed, 16:9, halt empty, train steep) is refreshed.
 
-## 3. Burn-in drift (branch)
-- **How far:** +-3 base pixels across and +-2 base pixels up and down, which at 3x is +-9 and +-6 screen pixels.
-- **How fast:** two slow cycles, 7 minutes across and 9 minutes up and down, so a full wander takes a long time to repeat. On average the picture moves 1 base pixel every 20-40 s (about 50 one-pixel moves in 20 minutes).
-- **Whole pixels:** the camera frustum shifts by exact render pixels, so the whole picture moves by whole pixels and nothing shimmers.
-- **Safe area:** `handoff/drift-extremes.png` shows the four corner offsets with the guide. To stay inside at the extremes I narrowed the stream's bends from +-5.5 to +-4, moved the forest cabin 4 units in and moved the lowest deer's home 3 units in.
-- **Switches:** it applies in every mode, CRT included. `?drift=0` holds it still; the screenshot and CRT tools hold it at 0.
-- **Buttons and cursor:** they hide 3 s after the last mouse, touch, wheel or key input, in every mode. Before, clicking a button left it focused and the bar stayed visible; going idle now drops that focus. Tested: after clicking a button, and in CRT mode after C, the bar is hidden (opacity 0) and the cursor is `none` 3.6 s later.
+## fps and memory across trips
+**`?debug=1` in real time** (software GL in this container, so the fps isn't your machine's; it's capped at 30). The first run found a problem, described below.
 
-## `?debug=1` numbers (software GL in this container, not your machine)
-| | Before (curved railway) | After (deer + drift) |
-|---|---|---|
-| fps (software GL) | 18.2 day / 16.1 night | 17.2 day / 17.8 night (noisy) |
-| Draw calls, plain frame | 28 | 35 (+7 deer parts) |
-| Draw calls, shadow frame | 41 | 48 |
-| Triangles, plain frame | ~225k | ~226k |
-| JS heap after garbage collection | 19.4 MB | 19.5 MB |
+| Where | fps (first version) | fps (now) | JS heap |
+|---|---|---|---|
+| Village, no trip | 17-19 | 17-19 | 21-23 MB |
+| Gliding with the village in view (leaving, arriving) | 11-12 | 12-15 | ~21-23 MB |
+| Woods and placeholder scene | 8-12 | 29.5-30 | ~22-23 MB |
 
-The overlay now also shows the drift offset and each deer's state.
+- **Found and fixed.** The woods were slow because every loaded chunk was drawn, off-screen ones included, and drawn again in the shadow pass every frame. I turned on culling for chunks and stopped the trip's woods casting shadows. Woods frames now cost about a third of a village frame: ~85-105k triangles and 30 draw calls, against ~330k and 52.
+- **Still there:** a dip while the view glides with the village in sight, at the start and end of a trip. That's the shadow redraw every frame with the village's casters. On your machine it may or may not drop below 30; please check with `?debug=1`. If it does, the next step is redrawing shadows every second frame while gliding.
+- **Memory across 4 simulated trips** (`tools/trip-check.js`, after garbage collection):
 
-## Checked
-- `npm run build` works. No console errors in the screenshots, the deer sheets, the CRT check, the idle test or the soak.
-- `tools/crt-check.js`: 1280x720 and 1920x1080 both match normal mode on all 76,800 source pixels, run twice. It now holds the deer in one pose, because they're random. The first run caught a deer that had turned before being frozen; the freeze now resets facing too.
-- 1-hour simulated soak: heap ~19.6 -> 19.8 MB, flat, object counts constant.
-- Screenshots refreshed: `day`, `dusk`, `night`, `bw-day`, `bw-night`, `safe`, 16:9, halt empty, train steep, CRT at both sizes plus squeezed.
+  | | Heap | Geometries | Textures | Shaders |
+  |---|---|---|---|---|
+  | Start | 19.85 MB | 36 | 5 | 13 |
+  | After trip 1 | 21.38 MB | 37 | 6 | 13 |
+  | After trip 2 | 21.44 MB | 37 | 6 | 13 |
+  | After trip 3 | 21.49 MB | 37 | 6 | 13 |
+  | After trip 4 | 21.50 MB | 37 | 6 | 13 |
+
+  The first trip's rise is one-time: the trip ground's texture and geometry are uploaded on first view. After that it's level (+0.01-0.06 MB per trip). The real-time run showed the same over 2 trips.
+
+## Also recorded in SCOPE.md
+- The travel test, with a deadline of 7 Dec.
+- CRT sessions run 6 hours at most: no overnight running, so no overnight fade-out. The long-run test is now a 6-hour run.
+- The website will embed the page. It must work in an iframe; not yet tested embedded.
 
 ## Not checked
-- On the TV: whether the drift is noticeable (it shouldn't be) and whether the deer movements read at that size.
-- Real frame rate. +7 draw calls is small but untested on your machine.
+- On your machine or the TV: the real fps, especially the glide near the village, and whether 1-px steps at ~12 units a second look smooth.
+- Inside an iframe.
 
 ## Questions for you
-1. Is the deer's pace right (graze 3-7 s, look 2.4-4 s, short walks), or should they be calmer or busier?
-2. Is the drift range enough for burn-in? It's deliberately small to stay inside the safe area.
-3. OK to merge `claude/deer-drift` into `main` after you've looked?
+1. Is the glide speed right? It follows the train (max 12 units a second, easing in and out).
+2. 1 in 4 departures to the right becomes a trip. More or fewer?
+3. What should the placeholder scene become?
+4. OK to merge `claude/travel-test` (with the deer and drift) into `main` after you've watched a loop?

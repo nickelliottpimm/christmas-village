@@ -14,6 +14,7 @@ Goal: live by 18 December 2026.
 - CRT button and shape fix, more tree bulbs, softer stable glow (30 Nov). Merged to main.
 - Curved railway, halt at its low point, quiet foreground (30 Nov). **Approved**, carriage stepping kept as is. Pond given a defined edge, foreground fence dropped, pine moved off the platform. Merged to main.
 - Deer animation and burn-in drift (30 Nov), on branch `claude/deer-drift`. Waiting for the owner's OK before merging.
+- Travel test (1 Dec), on branch `claude/travel-test` (built on `claude/deer-drift`). Rough. Waiting for the owner's OK before merging.
 
 ## Decisions
 - **Scale: zoom 2, chosen on the CRT (29 Nov).** 2 px per world unit, FRAME_W 160. This is the default. `?zoom=3` is kept only to look at detail close up.
@@ -67,15 +68,22 @@ Goal: live by 18 December 2026.
 - **`?debug=1`:** an overlay with frame rate, draw calls (with and without the shadow pass), triangles, JS heap, geometries and textures, time running, time of day and train state.
 
 ## Next
+- **Travel test, deadline 7 Dec (1 Dec).** Rough proof that the train journey can work: see Other scenes. Owner to watch a full loop.
 - Owner to look at the deer animation and burn-in drift on `claude/deer-drift`; then merge.
-- Overnight run on the real TV: `?debug=1`, with `?crt=1` through the modulator. Note frame rate, memory and running time in the morning. Needed by 18 Dec.
+- **CRT sessions run 6 hours at most (1 Dec).** No overnight running, so no overnight fade-out is needed. The long-run test is a 6-hour run on the real TV: `?debug=1`, with `?crt=1` through the modulator; note frame rate, memory and running time at the end. Needed by 18 Dec.
 - Live on Vercel by 18 Dec: `main` deploys. Check the deployed build after each merge.
-- **Extras stay parked until the overnight test passes on real hardware (30 Nov):** villagers, skating pond, sleigh, quiet sound (off by default). The train journey is under Other scenes.
+- **The website will embed the page (1 Dec).** It must work inside an iframe: sizing from the iframe's own window, keys only once the frame has focus, fullscreen and wake lock may be refused by the embedding page. Not yet tested embedded.
+- **Extras stay parked until the 6-hour test passes on real hardware (30 Nov):** villagers, skating pond, sleigh, quiet sound (off by default). The train journey is under Other scenes.
 
 ## Other scenes
-- **Train journey: proposed, not started (30 Nov).** The railway runs level off both screen edges so a later journey can continue from there into other scenes.
+- **Train journey: travel test built (1 Dec), rough; deadline 7 Dec.** Now and then (1 in 4 departures to the right) or on demand with the J key, the train leaves the village halt to the right and the view follows it.
+  - Same camera angle, gliding sideways. The whole scene slides under the fixed camera in whole render pixels (0 or 1 px a frame, rarely 2), so nothing shimmers and the snow, sun and shadows stay centred.
+  - Route (screen x): the village (0) -> dense woods (170-570) -> an empty placeholder scene with a halt at 670, where the train stops 9 s -> dense woods (770-1170) -> the village again at 1340, arriving from the left; the train stops at the halt there. Then everything shifts back by 1340 in one frame (nothing visible changes) and the normal timetable carries on.
+  - The track is one unbroken line: the village's S-curve, level through the woods, easing from the right-hand level to the left-hand level out of sight in the second woods.
+  - Only what's near the screen is loaded: the trip is built in 100-unit chunks (track, dense or sparse trees, the halt) when within 290 units of the view, one chunk a frame, and disposed beyond 360. The village is hidden while off screen (its lights stay, so no shader recompiles) and is moved ahead to wait one loop on while the view is in the placeholder scene, out of sight.
+  - Shadows redraw every frame while the view glides, every 15 frames otherwise. Burn-in drift and CRT mode work during trips.
 
 ## To check
 - Houses at zoom 2 are ~34 px wide on the 320 base. Recheck in the new layout on the CRT.
 - Frame rate on the owner's machine was 30 fps before stage 2. Stage 2 and the curved railway add ~15% triangles per frame and a few draw calls; check it still holds 30 with `?debug=1`.
-- Not yet tested over hours of running on real hardware.
+- Not yet tested over hours of running on real hardware (6-hour session).

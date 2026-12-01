@@ -41,11 +41,17 @@ const TRACK_LEFT = -24, TRACK_LOW = -42, TRACK_RIGHT = -22, TRACK_LOW_SX = 4;
 const trackSy = sx => sx < TRACK_LOW_SX ? TRACK_LEFT + (TRACK_LOW - TRACK_LEFT) * smooth(-100, TRACK_LOW_SX, sx)
   : TRACK_LOW + (TRACK_RIGHT - TRACK_LOW) * smooth(TRACK_LOW_SX, 100, sx);
 const HALT_A = TRACK_LOW_SX, CROSSING_A = -32, BRIDGE_A = 55; // screen x of the halt, the road crossing, the bridge
+// TRAVEL TEST: the line runs on to the right for a loop of TRIP_L screen units: woods, a placeholder scene with
+// a halt at TRIP_B, more woods, then the village again (at +TRIP_L), arriving from the left. Level in the woods;
+// it eases from the right-hand level (-22) to the left-hand level (-24) out of sight in the second woods.
+const TRIP_L = 1340, TRIP_B = 670;
+const tripSy = X => X <= 120 ? trackSy(X) : X >= TRIP_L - 120 ? trackSy(X - TRIP_L)
+  : TRACK_RIGHT + (TRACK_LEFT - TRACK_RIGHT) * smooth(900, 1100, X);
 // the centre line in the world, sampled every 1 unit of screen x, with arc length along it
 const Gf = (sx, sy) => { const v = sx / SXK, u = (-7 * CY - sy) / K; return [(u + v) / 2, (u - v) / 2]; };
 const TRACK_PTS = [], TRACK_S = [];
-for (let a = -340, len = 0; a <= 340; a++) {
-  const p = Gf(a, trackSy(a)), q = TRACK_PTS[TRACK_PTS.length - 1];
+for (let a = -340, len = 0; a <= TRIP_L + 340; a++) {
+  const p = Gf(a, tripSy(a)), q = TRACK_PTS[TRACK_PTS.length - 1];
   if (q) len += Math.hypot(p[0] - q[0], p[1] - q[1]);
   TRACK_PTS.push(p); TRACK_S.push(len);
 }
@@ -58,9 +64,9 @@ function trackFrame(s, c = 0) {
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (TRACK_S[m] <= s) lo = m; else hi = m; }
   const [ax, az] = TRACK_PTS[lo], [bx, bz] = TRACK_PTS[hi], f = (s - TRACK_S[lo]) / (TRACK_S[hi] - TRACK_S[lo] || 1);
   const l = Math.hypot(bx - ax, bz - az), tx = (bx - ax) / l, tz = (bz - az) / l; // tangent; across is (-tz, tx)
-  return { x: ax + (bx - ax) * f - tz * c, z: az + (bz - az) * f + tx * c, angle: Math.atan2(-tz, tx) };
+  return { x: ax + (bx - ax) * f - tz * c, z: az + (bz - az) * f + tx * c, angle: Math.atan2(-tz, tx), X: lo - 340 + f };
 }
-const TRACK_LINE = TRACK_PTS.filter((_, i) => i % 6 === 0); // coarse, for distance tests
+const TRACK_LINE = TRACK_PTS.slice(0, 681).filter((_, i) => i % 6 === 0); // the village's part, coarse, for distance tests
 const nearTrack = (x, z, m) => segDist(x, z, TRACK_LINE) < m;
 
 const DARK = new THREE.Color(0x27344d), GLASS = new THREE.Color(0x8792ab), WARM = new THREE.Color(0xffb44a), LAMP = new THREE.Color(0xffd27a);
@@ -141,6 +147,10 @@ function treeGeometry(tiers) {
 const TREE_TIERS = [3, 4, 5, 6], TREE_H = TREE_TIERS.map(t => 4 + 3 * t); // shapes and their heights
 
 export function buildVillage(world) {
+  // world: the root, slid sideways to follow a trip. village: everything of the village (moved ahead by TRIP_L
+  // while out of sight, for the arrival). travel: the train, smoke, and the trip's chunks and ground.
+  const village = new THREE.Group(), travel = new THREE.Group();
+  world.add(village, travel);
   const stat = new Vox(); // static voxel scenery except the ground and the market tree
   const winM = [], spillM = [], poolM = [], fairyM = [], fairyD = [], bulbM = [], lampPoolM = [], chimneys = [], houses = [];
   const glowM = [], glowKind = []; // flat lit faces: 0 clock face, 1 belfry, 2 stable back wall
@@ -155,7 +165,7 @@ export function buildVillage(world) {
   const groundGlow = (p, w, d, y = 0) => lampPoolM.push(new THREE.Matrix4().compose(V.set(p.x, y + 0.07, p.z), Q.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), S.set(w, d, 1)));
   const realLight = (p, power, dist) => {
     const l = new THREE.PointLight(0xffa04a, 0, dist, 1.4);
-    l.position.copy(p); l.userData.power = power; world.add(l); lampLights.push(l);
+    l.position.copy(p); l.userData.power = power; village.add(l); lampLights.push(l);
   };
 
   /* ---------- places, from screen positions ---------- */
@@ -203,7 +213,7 @@ export function buildVillage(world) {
   const groundMesh = ground.mesh(undefined, { ao: 0.04, lift: 3 }); // steps shade almost like flat snow
   groundMesh.scale.set(CS, 1, CS);
   groundMesh.castShadow = false;
-  world.add(groundMesh);
+  village.add(groundMesh);
   const groundY = (x, z) => (top.get(key(Math.floor(x / CS), Math.floor(z / CS))) ?? -1) + 1;
   const blocked = (x, z, m = 0) => segDist(x, z, ROAD) < 4 + m || segDist(x, z, STREAM) < 6 + m || nearTrack(x, z, 5 + m);
 
@@ -271,7 +281,7 @@ export function buildVillage(world) {
     const mesh = v.mesh(mat);
     mesh.matrixAutoUpdate = false;
     mesh.matrix.copy(g);
-    world.add(mesh);
+    village.add(mesh);
 
     // windows; at night each front window lights the wall below it and the snow in front, joined up
     const wy = wallH - 6, first = winM.length;
@@ -401,7 +411,7 @@ export function buildVillage(world) {
     bulbM.push(new THREE.Matrix4().makeTranslation(PX, y + 1, PZ)); // star
     treeMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: new THREE.Color(0x000000) });
     const m = tv.mesh(treeMat);
-    world.add(m);
+    village.add(m);
     // no glow pool at its foot; its real light stands out in the square, so it lights the cobbles, not the needles
     realLight(new THREE.Vector3(PX + 9, 10, PZ + 9), 55, 22);
 
@@ -507,7 +517,7 @@ export function buildVillage(world) {
   { const [x, z] = G(30, 14); fence(x, z, 22, true); }   // field below the farmhouse, behind the stable
   { const [x, z] = G(30, 14); fence(x, z, 16, false); }
 
-  world.add(stat.mesh());
+  village.add(stat.mesh());
 
   /* ---------- railway: bed, bridge, halt, crossing (one merged mesh) + sleepers (instanced), all along the curve ---------- */
   const HALT_S = sAt(HALT_A), BRIDGE_S = sAt(BRIDGE_A), CROSS_S = sAt(CROSSING_A);
@@ -523,7 +533,7 @@ export function buildVillage(world) {
     return out;
   };
   const trackParts = [
-    ...strip(0, TRACK_LEN, 0, 0.2, 0.4, 7, C.ballast),                           // bed, edge to edge and beyond
+    ...strip(0, sAt(340), 0, 0.2, 0.4, 7, C.ballast),                            // bed, edge to edge and beyond (the trip's part is built in chunks)
     // bridge over the stream: stone abutments down to the ice, two deep iron girders, uprights on the near one
     part(BRIDGE_S - 7.5, 0, -1.4, 4, 3.2, 11, C.stone2), part(BRIDGE_S + 7.5, 0, -1.4, 4, 3.2, 11, C.stone2),
     part(BRIDGE_S - 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone), part(BRIDGE_S + 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone),
@@ -544,23 +554,24 @@ export function buildVillage(world) {
   ];
   const trackMesh = new THREE.Mesh(mergeGeometries(trackParts), new THREE.MeshLambertMaterial({ vertexColors: true }));
   trackMesh.receiveShadow = true; trackMesh.castShadow = true;
-  world.add(trackMesh);
+  village.add(trackMesh);
   { const f = trackFrame(HALT_S + 20, 7.2); lamp(Math.round(f.x), Math.round(f.z), false); } // platform lamp, by the shelter
   const sleeperM = [];
-  for (let s = 2; s < TRACK_LEN; s += 4) if (Math.abs(s - CROSS_S) > 4) {
+  for (let s = 2; s < sAt(340); s += 4) if (Math.abs(s - CROSS_S) > 4) {
     const f = trackFrame(s);
     sleeperM.push(new THREE.Matrix4().compose(V.set(f.x, 0.5, f.z), Q.setFromAxisAngle(UP, f.angle), S.set(1, 1, 1)));
   }
   const sleepers = instanced(colorBox(2, 0.4, 6, 0xffffff, new THREE.Matrix4()), new THREE.MeshLambertMaterial({ color: C.timber }), sleeperM);
   sleepers.instanceColor = null; sleepers.receiveShadow = true;
-  world.add(sleepers);
+  village.add(sleepers);
 
   /* ---------- forest meshes ---------- */
   const treeShapeMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const TREE_GEO = TREE_TIERS.map(t => treeGeometry(t));
   TREE_TIERS.forEach((tiers, s) => {
-    const m = instanced(treeGeometry(tiers), treeShapeMat, treeM[s]);
+    const m = instanced(TREE_GEO[s], treeShapeMat, treeM[s]);
     m.instanceColor = null; m.castShadow = m.receiveShadow = true;
-    world.add(m);
+    village.add(m);
   });
 
   /* ---------- deer: instanced pose parts and their behaviour ---------- */
@@ -570,7 +581,7 @@ export function buildVillage(world) {
   for (const k in DEER_GEO) {
     const m = new THREE.InstancedMesh(DEER_GEO[k], deerMat, DEER_N);
     m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; // moving: no cast shadow (shadows redraw at 2 Hz)
-    world.add(m); deerMesh[k] = m;
+    village.add(m); deerMesh[k] = m;
   }
   const herd = DEER.map(([sx, sy, rot, opt], i) => {
     const [x, z] = G(sx, sy);
@@ -643,7 +654,7 @@ export function buildVillage(world) {
   const bulbs = instanced(new THREE.BoxGeometry(2, 2, 2), bulbMat, bulbM);
   bulbs.instanceColor = null;
   const glows = instanced(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial(), glowM);
-  for (const m of [windows, spills, pools, lampPools, fairy, bulbs, glows]) world.add(m);
+  for (const m of [windows, spills, pools, lampPools, fairy, bulbs, glows]) village.add(m);
   const winLevel = new Float32Array(winM.length), winDelay = winLevel.map((_, i) => (i * 0.618) % 1);
 
   /* ---------- steam train ---------- */
@@ -680,14 +691,17 @@ export function buildVillage(world) {
   const trainParts = [locoMesh, locoGlassMesh, carMesh, carGlassMesh];
   for (const m of trainParts) {
     m.castShadow = false; m.receiveShadow = true; m.frustumCulled = false; m.matrixAutoUpdate = false;
-    world.add(m);
+    travel.add(m);
   }
   // timetable: arrive from off screen, stop at the halt, leave, quiet gap; sometimes the other way
   // train.a is the loco's arc length along the line; the carriages sit at their own arc lengths, so each one
   // follows the curve. Off screen means past screen x +-170 (beyond even a 21:9 picture).
   const MAXV = 12, ACC = 2.5, DWELL = 9, OFFS = [0, -12, -23, -34];
   const S_LEFT = sAt(-170), S_RIGHT = sAt(170), entry = dir => (dir > 0 ? S_LEFT - 10 : S_RIGHT + 10);
-  const train = { state: 'gap', timer: 4, dir: 1, a: S_LEFT, v: 0 };
+  const train = { state: 'gap', timer: 4, dir: 1, a: S_LEFT, v: 0, stops: [] };
+  // a trip: from the village halt, stop at the placeholder halt, then at the village halt again one loop on
+  const TRIP_STOPS = [sAt(TRIP_B) + 17, sAt(TRIP_L + HALT_A) + 17], TRIP_DS = sAt(TRIP_L + HALT_A) - sAt(HALT_A);
+  const trip = { active: false, want: false, camX: 0, shownX: 0, villageX: 0, villageShown: true };
   const locoChimney = new THREE.Vector3();
   function placeTrain() {
     const vis = train.state !== 'gap';
@@ -706,15 +720,21 @@ export function buildVillage(world) {
     const T = train;
     if (T.state === 'gap') {
       T.timer -= dt;
-      if (T.timer <= 0) { T.dir = Math.random() < 0.7 ? 1 : -1; T.a = entry(T.dir); T.v = MAXV; T.state = 'in'; }
+      if (T.timer <= 0) { T.dir = trip.want || Math.random() < 0.7 ? 1 : -1; T.a = entry(T.dir); T.v = MAXV; T.state = 'in'; }
     } else if (T.state === 'in') {
-      const stopA = HALT_S + T.dir * 17, dist = (stopA - T.a) * T.dir; // train centred on the platform
-      T.v = Math.max(0.6, Math.min(MAXV, Math.sqrt(2 * ACC * Math.max(0, dist))));
+      const stopA = T.stops.length ? T.stops[0] : HALT_S + T.dir * 17, dist = (stopA - T.a) * T.dir; // centred on the platform
+      T.v = Math.max(0.6, Math.min(MAXV, T.v + ACC * dt, Math.sqrt(2 * ACC * Math.max(0, dist)))); // speeds up, then brakes
       T.a += T.dir * Math.min(T.v * dt, Math.max(0, dist));
       if (dist <= 0.01) { T.state = 'dwell'; T.timer = DWELL; T.v = 0; }
     } else if (T.state === 'dwell') {
       T.timer -= dt;
-      if (T.timer <= 0) T.state = 'out';
+      if (T.timer <= 0) {
+        if (T.stops.length) T.stops.shift();
+        if (T.stops.length) T.state = 'in';                       // on to the next stop of the trip
+        else if (trip.active) { endTrip(); T.state = 'out'; }    // back at the village: shift everything home
+        else if (T.dir > 0 && (trip.want || Math.random() < 0.25)) { startTrip(); T.state = 'in'; } // now and then, a trip
+        else T.state = 'out';
+      }
     } else {
       T.v = Math.min(MAXV, T.v + ACC * dt);
       T.a += T.dir * T.v * dt;
@@ -724,6 +744,112 @@ export function buildVillage(world) {
   }
   placeTrain();
 
+  /* ---------- the trip: camera glide, scene chunks loaded near the screen, the village swapped out of sight ---------- */
+  const OFFX = X => SXK * X; // world shift for X screen units along the line: (+OFFX, 0, -OFFX)
+  function startTrip() { trip.active = true; trip.want = false; train.stops = TRIP_STOPS.slice(); }
+  function endTrip() { // the train stands at the village halt one loop on: shift everything back by the loop length
+    train.a -= TRIP_DS; trip.camX -= TRIP_L; trip.active = false;
+    setVillage(0); pan(true); placeTrain();
+    for (const i of [...chunks.keys()]) dropChunk(i);
+  }
+  function setVillage(X) { if (trip.villageX !== X) { trip.villageX = X; village.position.set(OFFX(X), 0, -OFFX(X)); } }
+  // slide the root so the view follows; in whole render pixels (0.5 screen units at zoom 2), so nothing shimmers
+  function pan(force) {
+    const X = Math.round(trip.camX * 2) / 2;
+    if (X === trip.shownX && !force) return false;
+    trip.shownX = X; world.position.set(-OFFX(X), 0, OFFX(X));
+    return true;
+  }
+  // flat snow under the trip, in world-aligned 2x2 cells like the village ground (one quad, a repeating texture)
+  {
+    const n = 64, data = new Uint8Array(n * n * 4), a = new THREE.Color(C.snow), b = new THREE.Color(C.snow2);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const c = hash(i, j) < 0.14 ? b : a;
+      data.set([c.r, c.g, c.b].map(v => Math.round(Math.pow(v, 1 / 2.2) * 255)).concat(255), (j * n + i) * 4);
+    }
+    const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+    tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
+    const corners = [[168, 80], [TRIP_L - 168, 80], [TRIP_L - 168, -95], [168, -95]].map(([X, sy]) => Gf(X, sy));
+    const pos = [], uv = [];
+    for (const k of [0, 3, 1, 1, 3, 2]) { const [x, z] = corners[k]; pos.push(x, -0.03, z); uv.push(x / (n * 2), z / (n * 2)); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide }));
+    m.receiveShadow = true;
+    travel.add(m);
+  }
+  // chunks of 100 screen units between the village and its copy: dense woods, or the placeholder scene round TRIP_B
+  const CHUNK = 100, NCH = (TRIP_L - 340) / CHUNK, chunks = new Map(), chunkMat = trainMat; // already compiled: no shader hitch
+  const X0 = i => 170 + i * CHUNK, isScene = i => X0(i) + CHUNK > TRIP_B - 100 && X0(i) < TRIP_B + 100;
+  function buildChunk(i) {
+    const g = new THREE.Group(), x0 = X0(i), x1 = x0 + CHUNK, parts = [];
+    const s0 = sAt(x0), s1 = sAt(x1);
+    for (let s = s0; s < s1; s += 3) parts.push(part(s + 1.5, 0, 0.2, 3.4, 0.4, 7, C.ballast));
+    for (let s = Math.ceil((s0 - 2) / 4) * 4 + 2; s < s1; s += 4) parts.push(part(s, 0, 0.5, 2, 0.4, 6, C.timber));
+    if (TRIP_B >= x0 && TRIP_B < x1) { // the placeholder halt: same kit as the village's
+      const sB = sAt(TRIP_B);
+      parts.push(...strip(sB - 20, sB + 24, 6, 0.4, 0.8, 4.4, C.stone), ...strip(sB - 20, sB + 24, 4.1, 0.85, 0.15, 0.7, C.cream),
+        part(sB + 27, 7.8, 3, 6, 4.8, 0.8, C.timber2), part(sB + 24.6, 5, 2.8, 1.2, 4.4, 1.2, C.timber), part(sB + 29.4, 5, 2.8, 1.2, 4.4, 1.2, C.timber),
+        part(sB + 27, 6.4, 5.4, 8, 0.8, 4.4, C.roofBrown), part(sB + 27, 6.4, 6.1, 7, 0.6, 3.8, C.snow),
+        part(sB - 19, 7.4, 2.2, 1, 3.6, 0.8, C.post), part(sB - 13, 7.4, 2.2, 1, 3.6, 0.8, C.post),
+        part(sB - 16, 7.4, 4.4, 8, 2, 0.6, C.cream), part(sB - 16, 7.5, 4.4, 6, 0.8, 0.6, C.roofSlate));
+    }
+    const track = new THREE.Mesh(mergeGeometries(parts), chunkMat);
+    for (const p of parts) p.dispose();
+    track.receiveShadow = true; track.castShadow = false;
+    g.add(track);
+    // trees: dense in the woods, sparse in the scene; the line and a band in front of it kept clear
+    const scene = isScene(i), stepX = scene ? 24 : 9, stepY = scene ? 18 : 8, mats = TREE_TIERS.map(() => []);
+    for (let X = x0; X < x1; X += stepX) for (let sy = -88; sy < 80; sy += stepY) {
+      const jx = X + (hash(X, sy, 51) - 0.5) * stepX * 0.8, jy = sy + (hash(X, sy, 52) - 0.5) * stepY * 0.8, ty = tripSy(jx);
+      if (jy > ty - 18 && jy < ty + 6) continue;
+      if (scene && Math.abs(jx - TRIP_B) < 45 && Math.abs(jy - ty) < 34) continue; // open snow round the halt
+      if (!scene && hash(X, sy, 54) > 0.88) continue;
+      const [x, z] = Gf(jx, jy);
+      mats[Math.floor(hash(X, sy, 53) * 4)].push(new THREE.Matrix4().makeTranslation(x, 0, z));
+    }
+    mats.forEach((m, k) => {
+      if (!m.length) return;
+      const im = instanced(TREE_GEO[k], treeShapeMat, m);
+      // the trip's trees cast no shadows: the shadow map is redrawn every frame while the view glides, and the
+      // dense woods would double the cost of every frame. A chunk's trees are culled as a whole when off screen,
+      // so the chunks preloaded either side of the view cost nothing to draw.
+      im.instanceColor = null; im.castShadow = false; im.receiveShadow = true;
+      im.computeBoundingSphere(); im.frustumCulled = true;
+      g.add(im);
+    });
+    travel.add(g);
+    chunks.set(i, g);
+  }
+  function dropChunk(i) {
+    const g = chunks.get(i);
+    g.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh) o.geometry.dispose(); }); // tree shapes are shared: kept
+    travel.remove(g);
+    chunks.delete(i);
+  }
+  function runTrip(dt) {
+    if (trip.active) { // the view follows the loco, from the village to its copy one loop on
+      const target = Math.min(TRIP_L, Math.max(0, trackFrame(train.a).X));
+      trip.camX += (target - trip.camX) * Math.min(1, dt * 1.2);
+      setVillage(trip.camX > TRIP_L / 2 ? TRIP_L : 0); // swapped while it's far off screen (the scene in between)
+    }
+    const moved = pan(false);
+    // hide the village while it's off screen; its lights stay (the light count is part of every shader, and
+    // changing it mid-glide would recompile them all)
+    const show = Math.abs(trip.shownX - trip.villageX) < 330;
+    if (show !== trip.villageShown) { trip.villageShown = show; for (const o of village.children) if (!o.isLight) o.visible = show; }
+    // load chunks near the screen (one per frame, so nothing hitches), drop far ones
+    let built = false;
+    for (let i = 0; i < NCH; i++) {
+      const d = Math.abs(X0(i) + CHUNK / 2 - trip.shownX), has = chunks.has(i);
+      if (!has && d < 290 && !built) { buildChunk(i); built = true; }
+      else if (has && d > 360) dropChunk(i);
+    }
+    return moved;
+  }
   /* ---------- smoke and steam ---------- */
   const PUFFS = 8, STEAM = 10, nHouse = chimneys.length * PUFFS, nPuffs = nHouse + STEAM;
   const puffO = new Float32Array(nPuffs * 3);
@@ -740,7 +866,7 @@ export function buildVillage(world) {
   };
   const smoke = new THREE.InstancedMesh(smokeGeo, smokeMat, nPuffs);
   smoke.frustumCulled = false;
-  world.add(smoke);
+  travel.add(smoke); // house smoke origins are in village coordinates (+ the village's offset), steam in root coordinates
   const puffLife = i => (i < nHouse ? 6 : 2.5);
   const puffAge = Float32Array.from({ length: nPuffs }, (_, i) => (i < nHouse ? (i % PUFFS) / PUFFS : (i - nHouse) / STEAM) * puffLife(i));
 
@@ -757,6 +883,10 @@ export function buildVillage(world) {
       placeTrain();
     },
     trainState: () => ({ ...train }),
+    panning: false,
+    // the J key: take the next train out on a trip (bring one in from the left if the line is empty)
+    requestTrip() { trip.want = true; if (train.state === 'gap') train.timer = Math.min(train.timer, 0.5); },
+    tripState: () => ({ active: trip.active, want: trip.want, camX: trip.shownX, villageX: trip.villageX, chunks: [...chunks.keys()] }),
     // test hook: force every deer into a pose ('graze', 'up', 'lookL', 'lookR', 'walk' = mid-stride), or 'free'
     setDeer(pose) {
       for (const d of herd) {
@@ -808,6 +938,7 @@ export function buildVillage(world) {
       glassMat.color.copy(DARK).lerp(WARM, lampOn);
 
       runTrain(dt);
+      this.panning = runTrip(dt);
       runDeer(dt);
 
       const trainVisible = train.state !== 'gap';
@@ -817,7 +948,8 @@ export function buildVillage(world) {
         if (a >= life) { a -= life; if (i >= nHouse) locoChimney.toArray(puffO, i * 3); }
         puffAge[i] = a;
         const k = a / life, rise = i < nHouse ? a * 2.1 : a * 3;
-        M.compose(V.set(puffO[i * 3] + a * 0.9 + Math.sin(a * 2) * 0.4, puffO[i * 3 + 1] + rise, puffO[i * 3 + 2] - a * 0.4),
+        const ox = i < nHouse ? village.position.x : 0, oz = i < nHouse ? village.position.z : 0;
+        M.compose(V.set(puffO[i * 3] + ox + a * 0.9 + Math.sin(a * 2) * 0.4, puffO[i * 3 + 1] + rise, puffO[i * 3 + 2] + oz - a * 0.4),
           Q.identity(), S.setScalar(2 + a * (i < nHouse ? 0.5 : 1)));
         smoke.setMatrixAt(i, M);
         puffAlpha.array[i] = i >= nHouse && !trainVisible ? 0 : Math.min(1, k * 12) * (1 - k) * 0.8;
