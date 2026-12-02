@@ -17,6 +17,7 @@ Goal: live by 18 December 2026.
 - Travel test (1 Dec), on branch `claude/travel-test` (built on `claude/deer-drift`). Rough. Waiting for the owner's OK before merging.
 
 ## Decisions
+- **v1.0 approved for the website (2 Dec).** Locked at `c5f4ce2` (branch `release/v1.0`; tags can't be pushed from the cloud session). The owner's overnight test passed on a pre-deer build: 9h16m, 30 fps, 19.6 MB, longer than the 6-hour maximum.
 - **Scale: zoom 2, chosen on the CRT (29 Nov).** 2 px per world unit, FRAME_W 160. This is the default. `?zoom=3` is kept only to look at detail close up.
 - **Camera unchanged:** fixed, 30 degrees up, 45 degrees round, 320x240 base.
 - **Facade detail rule.** The camera is at 45 degrees, so a one-voxel wall face is only ~1.4 px wide. Facade details (corner posts, windows, door, wreath) are at least 2 voxels wide, or left out. So: no window frames or mullions, 3x3 bare panes, 3-wide door, 2x2 wreath, 2x2 corner posts. Roof steps are 2 high x 2 deep. Ground cells are 2x2. Small lights (fairy bulbs) may be 1 voxel cubes: a cube is ~2.8 px across.
