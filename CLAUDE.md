@@ -12,6 +12,7 @@ Read SCOPE.md before planning or building.
 - Separate things by brightness as well as colour (must read in black and white).
 - Fixed camera. 6-minute day loop. Snow always on the ground, falling sometimes.
 - Must survive being left running for hours.
+- Never merge into `main` without the owner's explicit approval. New work goes on its own branch.
 
 ## Working
 - Code is in `src/`. `npm install && npm run build`, then check day, dusk and night.
