@@ -1,0 +1,13 @@
+day   village leaving            X=  60: 0 interior and 7 edge-band (8 px) of 459360 px differ over 6 one-pixel pans (worst pan 0 interior, max channel diff 149)
+day   first woods                X= 300: 4 interior and 11 edge-band (8 px) of 459360 px differ over 6 one-pixel pans (worst pan 3 interior, max channel diff 181)
+day   first woods, dead stand    X= 330: 8 interior and 15 edge-band (8 px) of 459360 px differ over 6 one-pixel pans (worst pan 6 interior, max channel diff 82)
+day   placeholder scene          X= 640: 0 interior and 4 edge-band (8 px) of 459360 px differ over 6 one-pixel pans (worst pan 0 interior, max channel diff 91)
+day   second woods, dead stand   X= 925: 0 interior and 4 edge-band (8 px) of 459360 px differ over 6 one-pixel pans (worst pan 0 interior, max channel diff 32)
+day   village arriving           X=1290: 0 interior and 10 edge-band (8 px) of 459360 px differ over 6 one-pixel pans (worst pan 0 interior, max channel diff 101)
+night village leaving            X=  60: 0 interior and 7 edge-band (8 px) of 459360 px differ over 6 one-pixel pans (worst pan 0 interior, max channel diff 122)
+night first woods                X= 300: 4 interior and 11 edge-band (8 px) of 459360 px differ over 6 one-pixel pans (worst pan 3 interior, max channel diff 153)
+night first woods, dead stand    X= 330: 8 interior and 15 edge-band (8 px) of 459360 px differ over 6 one-pixel pans (worst pan 6 interior, max channel diff 64)
+night placeholder scene          X= 640: 0 interior and 4 edge-band (8 px) of 459360 px differ over 6 one-pixel pans (worst pan 0 interior, max channel diff 79)
+night second woods, dead stand   X= 925: 0 interior and 4 edge-band (8 px) of 459360 px differ over 6 one-pixel pans (worst pan 0 interior, max channel diff 64)
+night village arriving           X=1290: 0 interior and 10 edge-band (8 px) of 459360 px differ over 6 one-pixel pans (worst pan 0 interior, max channel diff 213)
+errors: []

@@ -81,7 +81,7 @@ const village = buildVillage(world);
 /* ---------- lights ---------- */
 const hemi = new THREE.HemisphereLight(0xffffff, 0x334466, 1);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xffffff, 1);
+const sun = new THREE.DirectionalLight(0xffffff, 1), sunOff = new THREE.Vector3();
 sun.castShadow = true;
 // covers the whole visible ground (no sky: it runs past the top too), widescreen included; ~2.8 texels per unit
 sun.shadow.mapSize.set(1024, 1024);
@@ -123,16 +123,51 @@ function applySky(t) {
   const S = 3.5; // far away, so the whole landscape stays inside the shadow frustum
   // the moon stands nearly overhead: full light on the snow, glancing light on walls,
   // so houses stay darker than the snow in black and white
-  if (day) sun.position.set((Math.cos(ang) * -60 + 25) * S, (Math.sin(ang) * 70 + 8) * S, 55 * S);
-  else sun.position.set(12 * S, 95 * S, 22 * S);
+  if (day) sunOff.set((Math.cos(ang) * -60 + 25) * S, (Math.sin(ang) * 70 + 8) * S, 55 * S);
+  else sunOff.set(12 * S, 95 * S, 22 * S);
+}
+
+/* ---------- the sun's shadow frustum follows the scenery during a trip ---------- */
+// The world slides under the fixed camera during a trip. The shadow map is only redrawn every 15 frames, so its
+// frustum slides with the world (same shift each frame: the map stays valid, shadows stay glued to what casts
+// them, no crawling). Its centre is snapped to a coarse grid of shadow texels in the world, and the map is
+// redrawn when the snap changes (the view has moved on) or the sun has moved on. Not on a trip: no shift, the
+// frustum sits on the origin as it always did.
+const SHADOW_TEXEL = 360 / 1024, SHADOW_STEP = 32 * SHADOW_TEXEL;
+const sunDir = new THREE.Vector3(), sunR = new THREE.Vector3(), sunU = new THREE.Vector3(), sunP = new THREE.Vector3();
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+let anchorA = 0, anchorB = 0, lastWX = 0, lastWZ = 0;
+const vOff = village.villageOffset;
+scene.add(sun.target);
+function placeSun() {
+  sunDir.copy(sunOff).normalize();
+  sunR.crossVectors(WORLD_UP, sunDir).normalize();
+  sunU.crossVectors(sunDir, sunR);
+  // the view's centre, relative to the village (the only thing casting shadows), so the shadow grid stays aligned to it
+  // wherever it stands: the village arriving one loop on gets the same shadow texels as at home
+  sunP.set(-world.position.x - vOff.x, 0, -world.position.z - vOff.z);
+  const a = Math.round(sunP.dot(sunR) / SHADOW_STEP), b = Math.round(sunP.dot(sunU) / SHADOW_STEP);
+  if (a !== anchorA || b !== anchorB) { anchorA = a; anchorB = b; renderer.shadowMap.needsUpdate = true; }
+  sunP.copy(sunR).multiplyScalar(a * SHADOW_STEP).addScaledVector(sunU, b * SHADOW_STEP).add(vOff).add(world.position);
+  sun.target.position.copy(sunP);
+  sun.position.copy(sunP).add(sunOff);
+  if (world.position.x !== lastWX || world.position.z !== lastWZ) { // the world moved: carry the old map's frustum with it
+    lastWX = world.position.x; lastWZ = world.position.z;
+    sun.updateMatrixWorld(); sun.target.updateMatrixWorld(); sun.shadow.updateMatrices(sun);
+  }
 }
 
 /* ---------- falling snow ---------- */
-const FLAKES = 900, TOP = 110, SPAN = 260;
+// Flakes live in world space, as (u, v, height): u runs along the screen's x axis (x - z), v across it (x + z).
+// During a trip the scenery slides under the camera, and the flakes slide with it at the same rate, wrapping in u
+// so the screen stays evenly covered (a flake leaving one side comes back on the other, outside the picture).
+// Uniform over a block wider than a 21:9 screen, so the cover is even whatever the shift. The view's position
+// is not reset at the end of a trip, so nothing jumps when everything shifts home.
+const FLAKES = 1500, TOP = 110, U_SPAN = 480, V_LO = -160, V_SPAN = 600, SQ2 = Math.SQRT2;
 const flakePos = new Float32Array(FLAKES * 3);
 const flakes = Array.from({ length: FLAKES }, () => ({
-  x: (Math.random() - 0.5) * SPAN, y: Math.random() * TOP, z: (Math.random() - 0.5) * SPAN,
-  v: 3 + Math.random() * 3, ph: Math.random() * 6.28,
+  u: (Math.random() - 0.5) * U_SPAN, v: V_LO + Math.random() * V_SPAN, y: Math.random() * TOP,
+  vy: 3 + Math.random() * 3, ph: Math.random() * 6.28,
 }));
 const flakeGeo = new THREE.BufferGeometry();
 flakeGeo.setAttribute('position', new THREE.BufferAttribute(flakePos, 3));
@@ -140,6 +175,7 @@ const flakeMat = new THREE.PointsMaterial({ color: 0xe6eeff, size: 2, sizeAttenu
 const snow = new THREE.Points(flakeGeo, flakeMat);
 snow.frustumCulled = false;
 scene.add(snow);
+let lastViewX = village.viewX();
 
 let snowing = true, snowAmount = 0.8, snowTimer = 60;
 
@@ -162,14 +198,19 @@ function step(dt) {
   if (snowTimer <= 0) { snowing = !snowing; snowTimer = snowing ? 50 + Math.random() * 90 : 25 + Math.random() * 50; }
   snowAmount += ((snowing ? 1 : 0) - snowAmount) * Math.min(1, dt * 0.25);
   const live = Math.floor(FLAKES * snowAmount);
+  const viewX = village.viewX(), du = -(viewX - lastViewX) * SQ2; // the world's slide, along u
+  lastViewX = viewX;
   for (let i = 0; i < FLAKES; i++) {
     const f = flakes[i];
-    f.y -= f.v * dt;
+    f.y -= f.vy * dt;
     if (f.y < 0) f.y += TOP;
-    flakePos[i * 3] = f.x + Math.sin(elapsed * 0.8 + f.ph) * 1.2;
+    if (du !== 0) f.u = ((f.u + du + U_SPAN / 2) % U_SPAN + U_SPAN) % U_SPAN - U_SPAN / 2;
+    const x = (f.v + f.u) / 2 + Math.sin(elapsed * 0.8 + f.ph) * 1.2, z = (f.v - f.u) / 2 + Math.cos(elapsed * 0.6 + f.ph) * 1.2;
+    flakePos[i * 3] = x;
     flakePos[i * 3 + 1] = f.y;
-    flakePos[i * 3 + 2] = f.z + Math.cos(elapsed * 0.6 + f.ph) * 1.2;
+    flakePos[i * 3 + 2] = z;
   }
+  placeSun();
   flakeGeo.setDrawRange(0, live);
   flakeGeo.attributes.position.needsUpdate = true;
 }
@@ -177,8 +218,8 @@ function step(dt) {
 /* ---------- loop, capped at 30fps ---------- */
 let last = performance.now(), frames = 0, paused = false;
 function render() {
-  // shadows are redrawn every 15 frames, but every frame while a trip glides the view (they'd lag otherwise)
-  if (frames++ % SHADOW_EVERY === 0 || village.panning) renderer.shadowMap.needsUpdate = true;
+  // shadows are redrawn every 15 frames, and when placeSun finds the view has moved on (a trip)
+  if (frames++ % SHADOW_EVERY === 0) renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);
   if (DEBUG) debugTick();
 }
@@ -275,6 +316,17 @@ window.__village = {
   drift: (on, x = 0, y = 0) => { driftOn = on; if (!on) { driftX = x; driftY = y; setFrustum(); } }, // hold still, or at an offset
   deer: pose => village.setDeer(pose),
   trip: () => village.requestTrip(),
+  // test: put the view at X along the trip's line (hold still first), or count the woods' trees
+  view: X => { village.setView(X); placeSun(); },
+  woodsStats: () => village.woodsStats(),
+  flakeU: n => flakes.slice(0, n).map(f => f.u), // the first n flakes' positions along the screen's x axis (world space)
+  // render now and return the picture as pixels, for comparing frames
+  grab: () => {
+    renderer.render(scene, camera);
+    const c = document.createElement('canvas'); c.width = canvas.width; c.height = canvas.height;
+    const x = c.getContext('2d'); x.drawImage(canvas, 0, 0);
+    return { w: c.width, h: c.height, d: x.getImageData(0, 0, c.width, c.height).data };
+  },
   tripState: () => village.tripState(),
   deerState: () => village.deerState(),
   pause: on => { paused = on; }, // stop the clock, so a screenshot shows exactly what set() left

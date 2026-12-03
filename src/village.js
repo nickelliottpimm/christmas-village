@@ -131,7 +131,10 @@ function colorBox(w, h, d, color, matrix) {
   return g.applyMatrix4(matrix);
 }
 
-// forest tree shapes: trunk and stepped tiers with snow caps, built from a handful of boxes (few triangles)
+// forest tree shapes: trunk and stepped tiers with snow caps, built from a handful of boxes (few triangles).
+// Tier k is a pine box (width 2k+1, 3 high). Its snow band sits on top of it, 1 high, and is 2k wide: 0.5 wider
+// each side than the tier above (width 2k-1, which starts at the same height), so no two faces share a plane
+// (they z-fought and flickered). The top tier's cap is a single 1x1 voxel on its 3-wide box, with nothing beside it.
 function treeGeometry(tiers) {
   const parts = [], M = new THREE.Matrix4();
   parts.push(colorBox(2, 3, 2, C.trunk, M.makeTranslation(0, 1.5, 0)));
@@ -139,8 +142,32 @@ function treeGeometry(tiers) {
   for (let k = tiers; k >= 1; k--) {
     const w = 2 * k + 1;
     parts.push(colorBox(w, 3, w, k % 2 ? C.pine : C.pine2, M.makeTranslation(0, y + 1.5, 0)));
-    parts.push(colorBox(Math.max(1, w - 2), 1, Math.max(1, w - 2), k === 1 ? C.snow : C.snow2, M.makeTranslation(0, y + 3.5, 0)));
+    const sw = k === 1 ? 1 : 2 * k;
+    parts.push(colorBox(sw, 1, sw, k === 1 ? C.snow : C.snow2, M.makeTranslation(0, y + 3.5, 0)));
     y += 3;
+  }
+  return mergeGeometries(parts);
+}
+// dead trees: dark trunk (2x2) with chunky stepped limbs, 1 voxel thick at the least (a cube is ~2.8 px across),
+// no snow. Narrow and ragged, nothing like the stacked tiers of a pine. A: a tall bare spruce, short limbs
+// alternating down the trunk, each drooping at its tip. B: a broken trunk with a jog in it, one long limb
+// with an upturned broken end, and two short stubs.
+function deadGeometry(kind) {
+  const parts = [], M = new THREE.Matrix4(), D = C.deadwood, D2 = C.deadwood2;
+  const box = (w, h, d, x, y, z = 0, c = D) => parts.push(colorBox(w, h, d, c, M.makeTranslation(x, y + h / 2, z)));
+  if (kind === 0) {
+    box(2, 18, 2, 0, 0, 0, D2); box(1, 2, 1, 0, 18, 0);       // trunk and a bare tip
+    box(4, 1, 1, 3, 5); box(1, 1, 1, 4.5, 4);                  // limbs: right, drooping at the tip
+    box(3, 1, 1, -2.5, 8); box(1, 1, 1, -3.5, 7);
+    box(3, 1, 1, 2.5, 11); box(1, 1, 1, 3.5, 10);
+    box(2, 1, 1, -2, 14); box(1, 1, 1, -2.5, 13);
+    box(2, 1, 1, 2, 16); box(1, 1, 1, 2.5, 15);
+    box(1, 1, 3, 0, 9, 2.5); box(1, 1, 3, 0, 13, -2.5);       // one toward the camera, one away
+  } else {
+    box(2, 9, 2, 0, 0, 0, D2); box(2, 5, 2, 0.5, 9, 0, D2); box(1, 2, 1, 1, 14); // trunk with a jog, a broken top
+    box(5, 1, 1, 3.5, 6); box(1, 3, 1, 5.5, 7);                // long limb, upturned broken end
+    box(2, 1, 1, -2, 4); box(1, 1, 1, -2.5, 3);                // short stub, drooping
+    box(1, 1, 3, 0.5, 11, 2.5); box(1, 2, 1, 0.5, 12, 3.5);    // a limb toward the camera, turned up
   }
   return mergeGeometries(parts);
 }
@@ -568,6 +595,7 @@ export function buildVillage(world) {
   /* ---------- forest meshes ---------- */
   const treeShapeMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const TREE_GEO = TREE_TIERS.map(t => treeGeometry(t));
+  const DEAD_GEO = [0, 1].map(k => deadGeometry(k));
   TREE_TIERS.forEach((tiers, s) => {
     const m = instanced(TREE_GEO[s], treeShapeMat, treeM[s]);
     m.instanceColor = null; m.castShadow = m.receiveShadow = true;
@@ -701,7 +729,7 @@ export function buildVillage(world) {
   const train = { state: 'gap', timer: 4, dir: 1, a: S_LEFT, v: 0, stops: [] };
   // a trip: from the village halt, stop at the placeholder halt, then at the village halt again one loop on
   const TRIP_STOPS = [sAt(TRIP_B) + 17, sAt(TRIP_L + HALT_A) + 17], TRIP_DS = sAt(TRIP_L + HALT_A) - sAt(HALT_A);
-  const trip = { active: false, want: false, camX: 0, shownX: 0, villageX: 0, villageShown: true };
+  const trip = { active: false, want: false, camX: 0, shownX: 0, villageX: 0, villageShown: true, loops: 0 };
   const locoChimney = new THREE.Vector3();
   function placeTrain() {
     const vis = train.state !== 'gap';
@@ -748,7 +776,7 @@ export function buildVillage(world) {
   const OFFX = X => SXK * X; // world shift for X screen units along the line: (+OFFX, 0, -OFFX)
   function startTrip() { trip.active = true; trip.want = false; train.stops = TRIP_STOPS.slice(); }
   function endTrip() { // the train stands at the village halt one loop on: shift everything back by the loop length
-    train.a -= TRIP_DS; trip.camX -= TRIP_L; trip.active = false;
+    train.a -= TRIP_DS; trip.camX -= TRIP_L; trip.loops++; trip.active = false;
     setVillage(0); pan(true); placeTrain();
     for (const i of [...chunks.keys()]) dropChunk(i);
   }
@@ -784,6 +812,49 @@ export function buildVillage(world) {
   // chunks of 100 screen units between the village and its copy: dense woods, or the placeholder scene round TRIP_B
   const CHUNK = 100, NCH = (TRIP_L - 340) / CHUNK, chunks = new Map(), chunkMat = trainMat; // already compiled: no shader hitch
   const X0 = i => 170 + i * CHUNK, isScene = i => X0(i) + CHUNK > TRIP_B - 100 && X0(i) < TRIP_B + 100;
+  // Where the trip's trees go, per chunk. Grid points as before (9 x 8 units, jittered), kept by a slow value noise so
+  // the woods come in uneven clumps; two open clearings in each stretch; and a dead stand (mostly dead trees, open
+  // snow, the odd pine) that lies mostly above the line. In the scene round the halt: sparse, as before.
+  const vnoise = (X, Y, sc, sd) => {
+    const gx = X / sc, gy = Y / sc, ix = Math.floor(gx), iy = Math.floor(gy), fx = gx - ix, fy = gy - iy;
+    const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+    const a = hash(ix, iy, sd), b = hash(ix + 1, iy, sd), c = hash(ix, iy + 1, sd), d = hash(ix + 1, iy + 1, sd);
+    return (a + (b - a) * ux) * (1 - uy) + (c + (d - c) * ux) * uy;
+  };
+  const CLEARINGS = [[225, -2, 24], [505, -60, 27], [835, 30, 25], [1110, -58, 28]]; // X, sy, radius (screen units)
+  const STANDS = [[320, 24], [920, 24]];                                            // X, height above the line; 90 x 56 ellipse
+  const STAND_RX = 45, STAND_RY = 28;
+  const CLUMP_LO = 0.31, CLUMP_HI = 0.50;                                           // noise range between gap and clump
+  function plantChunk(i, legacy = false) {
+    const x0 = X0(i), x1 = x0 + CHUNK, scene = isScene(i), out = { pines: [], dead: [] };
+    const stepX = scene ? 24 : 9, stepY = scene ? 18 : 8;
+    for (let X = x0; X < x1; X += stepX) for (let sy = -88; sy < 80; sy += stepY) {
+      const jx = X + (hash(X, sy, 51) - 0.5) * stepX * 0.8, jy = sy + (hash(X, sy, 52) - 0.5) * stepY * 0.8, ty = tripSy(jx);
+      if (jy > ty - 18 && jy < ty + 6) continue;
+      if (scene && Math.abs(jx - TRIP_B) < 45 && Math.abs(jy - ty) < 34) continue; // open snow round the halt
+      if (!scene && hash(X, sy, 54) > 0.88) continue;
+      if (!scene && !legacy) {
+        let keep = 0.05 + 0.92 * smooth(CLUMP_LO, CLUMP_HI, vnoise(jx, jy, 38, 61));
+        for (const [cx, cy, r] of CLEARINGS) if (Math.hypot(jx - cx, (jy - cy) * 1.25) < r + (hash(X, sy, 55) - 0.5) * 5) keep = 0;
+        for (const [sx, up] of STANDS) if (Math.hypot((jx - sx) / STAND_RX, (jy - tripSy(sx) - up) / STAND_RY) < 1) keep = 0.1; // the odd pine
+        if (hash(X, sy, 56) >= keep) continue;
+      }
+      const [x, z] = Gf(jx, jy);
+      out.pines.push([Math.floor(hash(X, sy, 53) * 4), x, z]);
+    }
+    if (!legacy && !scene) for (const [sx, up] of STANDS) { // dead stand: jittered grid inside the ellipse
+      const cy = tripSy(sx) + up;
+      for (let X = sx - STAND_RX; X < sx + STAND_RX; X += 11) for (let sy = cy - STAND_RY; sy < cy + STAND_RY; sy += 9) {
+        const jx = X + (hash(X, sy, 71) - 0.5) * 8, jy = sy + (hash(X, sy, 72) - 0.5) * 6, ty = tripSy(jx);
+        if (jx < x0 || jx >= x1) continue;
+        if (Math.hypot((jx - sx) / STAND_RX, (jy - cy) / STAND_RY) > 1 || hash(X, sy, 73) > 0.62) continue;
+        if (jy > ty - 18 && jy < ty + 6) continue;
+        const [x, z] = Gf(jx, jy);
+        out.dead.push([hash(X, sy, 74) < 0.5 ? 0 : 1, x, z, hash(X, sy, 75) < 0.5]);
+      }
+    }
+    return out;
+  }
   function buildChunk(i) {
     const g = new THREE.Group(), x0 = X0(i), x1 = x0 + CHUNK, parts = [];
     const s0 = sAt(x0), s1 = sAt(x1);
@@ -801,26 +872,22 @@ export function buildVillage(world) {
     for (const p of parts) p.dispose();
     track.receiveShadow = true; track.castShadow = false;
     g.add(track);
-    // trees: dense in the woods, sparse in the scene; the line and a band in front of it kept clear
-    const scene = isScene(i), stepX = scene ? 24 : 9, stepY = scene ? 18 : 8, mats = TREE_TIERS.map(() => []);
-    for (let X = x0; X < x1; X += stepX) for (let sy = -88; sy < 80; sy += stepY) {
-      const jx = X + (hash(X, sy, 51) - 0.5) * stepX * 0.8, jy = sy + (hash(X, sy, 52) - 0.5) * stepY * 0.8, ty = tripSy(jx);
-      if (jy > ty - 18 && jy < ty + 6) continue;
-      if (scene && Math.abs(jx - TRIP_B) < 45 && Math.abs(jy - ty) < 34) continue; // open snow round the halt
-      if (!scene && hash(X, sy, 54) > 0.88) continue;
-      const [x, z] = Gf(jx, jy);
-      mats[Math.floor(hash(X, sy, 53) * 4)].push(new THREE.Matrix4().makeTranslation(x, 0, z));
-    }
-    mats.forEach((m, k) => {
-      if (!m.length) return;
-      const im = instanced(TREE_GEO[k], treeShapeMat, m);
-      // the trip's trees cast no shadows: the shadow map is redrawn every frame while the view glides, and the
-      // dense woods would double the cost of every frame. A chunk's trees are culled as a whole when off screen,
-      // so the chunks preloaded either side of the view cost nothing to draw.
+    // trees: woods in uneven clumps with open clearings and one dead stand per stretch; sparse in the scene.
+    // The line and a band in front of it are kept clear.
+    const plan = plantChunk(i), mats = TREE_TIERS.map(() => []), dead = DEAD_GEO.map(() => []);
+    for (const [k, x, z] of plan.pines) mats[k].push(new THREE.Matrix4().makeTranslation(x, 0, z));
+    for (const [k, x, z, flip] of plan.dead) dead[k].push(new THREE.Matrix4().makeRotationY(flip ? Math.PI : 0).setPosition(x, 0, z));
+    const addTrees = (geo, list) => {
+      if (!list.length) return;
+      const im = instanced(geo, treeShapeMat, list);
+      // the trip's trees cast no shadows (the woods would double the cost of the shadow pass). A chunk's trees are
+      // culled as a whole when off screen, so the chunks preloaded either side of the view cost nothing to draw.
       im.instanceColor = null; im.castShadow = false; im.receiveShadow = true;
       im.computeBoundingSphere(); im.frustumCulled = true;
       g.add(im);
-    });
+    };
+    mats.forEach((m, k) => addTrees(TREE_GEO[k], m));
+    dead.forEach((m, k) => addTrees(DEAD_GEO[k], m));
     travel.add(g);
     chunks.set(i, g);
   }
@@ -878,6 +945,7 @@ export function buildVillage(world) {
     setTrain(f) {
       if (f === 'halt') Object.assign(train, { state: 'dwell', timer: 1e9, dir: 1, a: HALT_S + 17 });
       else if (f === 'steep') Object.assign(train, { state: 'dwell', timer: 1e9, dir: 1, a: sAt(70) });
+      else if (typeof f === 'string' && f[0] === '@') Object.assign(train, { state: 'dwell', timer: 1e9, dir: 1, a: sAt(+f.slice(1)) }); // '@300': stands at screen x 300 on the trip's line
       else if (f === 'none') Object.assign(train, { state: 'gap', timer: 1e9 });
       else Object.assign(train, { state: 'out', dir: 1, v: MAXV, a: S_LEFT + f * (S_RIGHT - S_LEFT) });
       placeTrain();
@@ -886,6 +954,28 @@ export function buildVillage(world) {
     panning: false,
     // the J key: take the next train out on a trip (bring one in from the left if the line is empty)
     requestTrip() { trip.want = true; if (train.state === 'gap') train.timer = Math.min(train.timer, 0.5); },
+    villageOffset: village.position, // where the village group sits (the shadow grid is aligned to it)
+    // the view's position along the line, not reset at the end of a trip (the falling snow slides by its changes)
+    viewX: () => trip.shownX + trip.loops * TRIP_L,
+    // test hooks: put the view at X now (loading every chunk near it), and count the woods' trees against the old rule
+    setView(X) {
+      trip.camX = X; pan(true);
+      setVillage(X > TRIP_L / 2 ? TRIP_L : 0);
+      const show = Math.abs(trip.shownX - trip.villageX) < 330;
+      trip.villageShown = show; for (const o of village.children) if (!o.isLight) o.visible = show;
+      for (let i = 0; i < NCH; i++) {
+        const d = Math.abs(X0(i) + CHUNK / 2 - trip.shownX), has = chunks.has(i);
+        if (!has && d < 290) buildChunk(i); else if (has && d > 360) dropChunk(i);
+      }
+    },
+    woodsStats() {
+      const n = { pines: 0, dead: 0, legacyPines: 0 };
+      for (let i = 0; i < NCH; i++) if (!isScene(i)) {
+        const a = plantChunk(i), b = plantChunk(i, true);
+        n.pines += a.pines.length; n.dead += a.dead.length; n.legacyPines += b.pines.length;
+      }
+      return n;
+    },
     tripState: () => ({ active: trip.active, want: trip.want, camX: trip.shownX, villageX: trip.villageX, chunks: [...chunks.keys()] }),
     // test hook: force every deer into a pose ('graze', 'up', 'lookL', 'lookR', 'walk' = mid-stride), or 'free'
     setDeer(pose) {

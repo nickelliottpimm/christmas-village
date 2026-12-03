@@ -1,71 +1,43 @@
 # Handoff
 
-Branch: **`claude/travel-test`**, pushed, **not merged**. It's built on `claude/deer-drift` (also not merged), because the test has to keep burn-in drift working and drift lives there. Merging this branch brings the deer and drift too. `main` is still the curved railway (`55fe62b`).
+Branch: **`claude/travel-test`**, pushed, **not merged** (and I haven't touched `main`). Polish round on the travel test, as asked. v1.0 on `main` is unchanged.
 
-## The travel test (rough)
-- **When:** now and then (1 in 4 departures to the right), or on demand with **J** (new "J: journey" button). J brings a train in from the left if the line is empty; it stops at the halt, then leaves on the trip.
-- **The route** (screen units along the line):
-  - village (0)
-  - dense woods (170-570)
-  - an empty placeholder scene with a halt at 670, where the train stops 9 s
-  - dense woods (770-1170)
-  - the village again at 1340, arriving from the left; the train stops at the halt there
-  - then the normal timetable carries on
-  - A trip takes about 3 minutes.
-- **The track** is one unbroken line: the village's S-curve, level through the woods, easing from the right-hand level to the left-hand level out of sight in the second woods.
-- **The glide:** same camera angle, sideways. The whole scene slides under the fixed camera, so the snow, sun and shadows stay centred.
-  - It moves in whole render pixels. Per frame in a trip the view moved 0 px (2991 frames) or 1 px (2672 frames), and 2 px only 4 times, so there's no shimmer.
-  - The one big step is the invisible shift home at the end.
-- **Loading only what's near the screen:**
-  - The trip is built in 100-unit chunks (track, trees, the halt) when within 290 units of the view, one per frame, and disposed beyond 360. At most 6 exist at once; off-screen chunks are culled.
-  - Off screen, the village's meshes are hidden but its lights stay on, so no shader recompiles.
-  - While the view is in the placeholder scene, the village is moved ahead to wait one loop on.
-  - On arrival everything shifts back by 1340 in one frame, and nothing visible changes (compare `trip-5-arriving.png` and `trip-6-home.png`).
-- **Shader hitches:** every shader is compiled at load, so none compiles mid-trip.
-- **Drift and CRT:** both work during trips (drift moves the frustum, the trip moves the scene). The CRT check still matches normal mode pixel for pixel at 1280x720 and 1920x1080.
-- **Shadows:**
-  - They redraw every frame while the view glides, so village shadows don't slide.
-  - The trip's woods trees and track cast none, to keep that affordable; the dense woods read fine without them.
+## What changed
+1. **Tree flicker fixed** (`treeGeometry`, `src/village.js`). Each tier's snow band now sits on its tier, 1 high and 2k wide, which is 0.5 wider each side than the tier above, so no two faces share a plane. Heights are the same. The village's trees get the fix too. Side effect you'll see: the snow line now shows on **every** tier, evenly (before, it flickered in and out). See `handoff/tree-closeups-before-after.png`: village trees before and after, with the view shifted 0, 1 and 2 px.
+2. **Falling snow in world space** (`src/main.js`). Flakes slide with the scenery at the same rate during a trip, still falling and swaying, and wrap so the cover stays even. 1500 flakes (was 900), because the old square block thinned toward the sides of the screen; the central density matches the old one and the edges are now even.
+3. **Shimmer.** Found and fixed one more cause: **shadows**. They used to be redrawn each frame in a frame fixed to the screen, so shadow edges crawled over the scenery. The shadow frustum now slides with the world and the map is redrawn only every 15 frames, or when the view has moved on a step of 32 shadow texels. That also removes the per-frame shadow pass, which was the known dip while the village was in view (now fps is up there, see below).
+4. **Thinner woods.** 1035 pines against 1541 (about a third fewer), in uneven clumps (a slow value noise keeps or drops each grid point), plus two open clearings in each stretch. Same length. The placeholder scene's trees are as before.
+5. **Dead trees.** Two bare shapes (a tall bare spruce with drooping limbs; a broken, jogged trunk with an upturned limb). Dark trunk 2x2, limbs at least 1 voxel (about 2.8 px), no snow. One stand in each stretch, at screen x 320 and 920: ~90 units wide, about 20 dead trees on open snow with the odd pine, sitting mostly above the line. Instanced like the pines, no cast shadows, and only in the trip's chunks (not the village).
+6. SCOPE.md updated (tree overlap, world-space snow, thinner woods and clearings, dead stands, the shadow change). New tools listed in CLAUDE.md.
 
-## Screenshots (`handoff/`)
-- `trip-loop-sheet.png`: the full loop at a glance. The stages are also separate: `trip-1-leaving` to `trip-6-home`, 960x720 = 3x the 320x240 base. The time of day moves on during the trip, so they run from day to night.
-- `trip-crt-woods.png`: CRT mode at 1280x720 in the woods.
-- The usual set (day, dusk, night, black and white, CRT plus squeezed, 16:9, halt empty, train steep) is refreshed.
+## Checked
+- **1 px pan** (`tools/pan-check.js`, snow, smoke and train hidden, time held, 6 pans at each of 6 places, 459,360 px each): interior mismatches are **0** at 4 of 6 places by day and night, **4** at x=300 and **8** at x=330 (one 2:1 edge on pixel centres that flips; day and night identical). Everything else that differs is in the outer 8 px at the left and right edges, where new content is entering (4-15 px per place). The village leaving and arriving (shadows and all) are 0 interior. Full table in `handoff/pan-check.txt`.
+- **Flakes move with the world** (`tools/snow-check.js`): over a whole trip (5668 frames, 1895 units of slide) every tracked flake moves exactly with the scenery every frame, largest deviation 0.0000, including the loop-reset frame. **No jump at the reset.**
+- **Loop reset picture:** the frame just before the shift home (view 1340) and just after (view 0) are identical: 0 of 76,800 px, day and night. (This needed the shadow grid to be aligned to the village rather than the world origin; before that fix 413 px differed.)
+- **Dead stands read in black and white, day and night, and in CRT mode squeezed to 4:3:** looked at them all in `handoff/` (`woods-stand1-*`, `woods-stand2-*`, `woods-thin-*`; `-crt-*` is stretched at 1280x720, `-squeezed` is back at 4:3; `woods-dead-stands-sheet.png` has the overview). The dead trees read as dark, ragged vertical shapes against snow, nothing like the pines. In black and white at night they are the darkest things in the woods; where they stand against pines the contrast is mainly shape, since the pines are dark too.
+- **Frame rate and memory vs the last handoff build, same container, real time with `?debug=1`** (software GL, so compare the two, not the figure):
 
-## fps and memory across trips
-**`?debug=1` in real time** (software GL in this container, so the fps isn't your machine's; it's capped at 30). The first run found a problem, described below.
+  | Where | Before (fps avg / min) | Now (fps avg / min) |
+  |---|---|---|
+  | Village, no trip | 21.2 / 16.8 | 20.2 / 18.4 |
+  | Gliding, village in view | 18.4 / 15.1 | 22.1 / 19.2 |
+  | Woods and scene | 28.3 / 20.2 | 29.2 / 22.4 |
 
-| Where | fps (first version) | fps (now) | JS heap |
-|---|---|---|---|
-| Village, no trip | 17-19 | 17-19 | 21-23 MB |
-| Gliding with the village in view (leaving, arriving) | 11-12 | 12-15 | ~21-23 MB |
-| Woods and placeholder scene | 8-12 | 29.5-30 | ~22-23 MB |
-
-- **Found and fixed.** The woods were slow because every loaded chunk was drawn, off-screen ones included, and drawn again in the shadow pass every frame. I turned on culling for chunks and stopped the trip's woods casting shadows. Woods frames now cost about a third of a village frame: ~85-105k triangles and 30 draw calls, against ~330k and 52.
-- **Still there:** a dip while the view glides with the village in sight, at the start and end of a trip. That's the shadow redraw every frame with the village's casters. On your machine it may or may not drop below 30; please check with `?debug=1`. If it does, the next step is redrawing shadows every second frame while gliding.
-- **Memory across 4 simulated trips** (`tools/trip-check.js`, after garbage collection):
-
-  | | Heap | Geometries | Textures | Shaders |
-  |---|---|---|---|---|
-  | Start | 19.85 MB | 36 | 5 | 13 |
-  | After trip 1 | 21.38 MB | 37 | 6 | 13 |
-  | After trip 2 | 21.44 MB | 37 | 6 | 13 |
-  | After trip 3 | 21.49 MB | 37 | 6 | 13 |
-  | After trip 4 | 21.50 MB | 37 | 6 | 13 |
-
-  The first trip's rise is one-time: the trip ground's texture and geometry are uploaded on first view. After that it's level (+0.01-0.06 MB per trip). The real-time run showed the same over 2 trips.
-
-## Also recorded in SCOPE.md
-- The travel test, with a deadline of 7 Dec.
-- CRT sessions run 6 hours at most: no overnight running, so no overnight fade-out. The long-run test is now a 6-hour run.
-- The website will embed the page. It must work in an iframe; not yet tested embedded.
+  Draw calls: village 52 with the shadow pass (same), peak 56 on a trip (same); woods frames average about 34 either way. Triangles in the woods drop from ~140k to ~105k.
+- **Memory across 4 simulated trips** (`tools/trip-check.js`, after GC): start 19.96 MB, then 21.54, 21.59, 21.61, 21.67 MB (before: 19.83, 21.25, 21.41, 21.45, 21.46). Level after the first trip (+0.02 to 0.06 MB per trip). It's about 0.2 MB higher than before (the dead-tree shapes and the extra flakes). Geometries 38 (was 36: the two dead shapes), textures 6, shaders 13, as before.
+- Per-frame view steps in a trip are unchanged (0 or 1 px, 4 frames of 2 px, plus the one shift home). No errors in the console in any run.
+- CRT check (`tools/crt-check.js`): 0 of 76,800 source pixels differ at 1920x1080. At 1280x720 it showed **1 pixel** on the first run in 2 of 3 sessions and 0 on every other run (the old build showed 0 in my one run of it). I haven't found what it is.
 
 ## Not checked
-- On your machine or the TV: the real fps, especially the glide near the village, and whether 1-px steps at ~12 units a second look smooth.
-- Inside an iframe.
+- Not run on your TV or your machine; the frame rates above are software rendering.
+- I haven't watched the whole trip in real time myself; I looked at stills and ran the checks.
+- The one-pixel CRT difference above is unexplained.
+- Shadows in the woods: the trip's trees cast none, as before.
+- Dead trees are quite dark brown (0x3b2a22 / 0x2f2019). If you want them more distinct from the dark pines at night, the palette entries are `deadwood` and `deadwood2` in `src/vox.js`.
 
 ## Questions for you
-1. Is the glide speed right? It follows the train (max 12 units a second, easing in and out).
-2. 1 in 4 departures to the right becomes a trip. More or fewer?
-3. What should the placeholder scene become?
-4. OK to merge `claude/travel-test` (with the deer and drift) into `main` after you've watched a loop?
+- Are the dead stands where you want them (x 320 and 920), and is about 20 dead trees each right, or do you want fewer?
+- Is the snow line on every pine tier (village included) what you want? It is the intended, stable version of the old look, but it's more snow than you'd ever see on the flickering one.
+- Do you want the clump size or the clearings changed? (`CLEARINGS`, `CLUMP_LO/HI` in `plantChunk`.)
+
+Screenshots are in `handoff/`: the usual day, dusk, night and black and white set refreshed, the six trip stages and `trip-loop-sheet.png`, the woods and dead-stand shots, `tree-closeups-before-after.png`.
