@@ -1,43 +1,45 @@
 # Handoff
 
-Branch: **`claude/travel-test`**, pushed, **not merged** (and I haven't touched `main`). Polish round on the travel test, as asked. v1.0 on `main` is unchanged.
+Branch: **`claude/travel-test`**, pushed, **not merged** (`main` untouched). Trees round. Colour only from here: no black-and-white checks or screenshots.
 
 ## What changed
-1. **Tree flicker fixed** (`treeGeometry`, `src/village.js`). Each tier's snow band now sits on its tier, 1 high and 2k wide, which is 0.5 wider each side than the tier above, so no two faces share a plane. Heights are the same. The village's trees get the fix too. Side effect you'll see: the snow line now shows on **every** tier, evenly (before, it flickered in and out). See `handoff/tree-closeups-before-after.png`: village trees before and after, with the view shifted 0, 1 and 2 px.
-2. **Falling snow in world space** (`src/main.js`). Flakes slide with the scenery at the same rate during a trip, still falling and swaying, and wrap so the cover stays even. 1500 flakes (was 900), because the old square block thinned toward the sides of the screen; the central density matches the old one and the edges are now even.
-3. **Shimmer.** Found and fixed one more cause: **shadows**. They used to be redrawn each frame in a frame fixed to the screen, so shadow edges crawled over the scenery. The shadow frustum now slides with the world and the map is redrawn only every 15 frames, or when the view has moved on a step of 32 shadow texels. That also removes the per-frame shadow pass, which was the known dip while the village was in view (now fps is up there, see below).
-4. **Thinner woods.** 1035 pines against 1541 (about a third fewer), in uneven clumps (a slow value noise keeps or drops each grid point), plus two open clearings in each stretch. Same length. The placeholder scene's trees are as before.
-5. **Dead trees.** Two bare shapes (a tall bare spruce with drooping limbs; a broken, jogged trunk with an upturned limb). Dark trunk 2x2, limbs at least 1 voxel (about 2.8 px), no snow. One stand in each stretch, at screen x 320 and 920: ~90 units wide, about 20 dead trees on open snow with the odd pine, sitting mostly above the line. Instanced like the pines, no cast shadows, and only in the trip's chunks (not the village).
-6. SCOPE.md updated (tree overlap, world-space snow, thinner woods and clearings, dead stands, the shadow change). New tools listed in CLAUDE.md.
+1. **Pine snow in patches, not a ring** (`treeGeometry`, `pineSnowMaterial` in `src/village.js`; village and woods).
+   - Each tier's ring is broken into runs of 2-5 cells (never under 2 units), with gaps. Higher tiers carry more snow (cover 0.85 near the top, 0.35 at the bottom), about 1 tier in 5 comes out nearly bare, and the top cap is always snow.
+   - Which patches show is chosen on the GPU from the tree's position, so it's the same on every load. The two visible sides don't mirror (each patch has its own random value). Instances are also turned in 90 degree steps by position.
+   - That gives far more than 2 variants per size, and **no extra draw calls** (one instanced mesh per size, as before).
+   - No overlapping or shared faces: patches are separate cells, with no bottom face and no face turned to the tree. The pan check shows no new flicker (below).
+2. **Dead trees reworked.** Four shapes of different heights (about 13 to 26 units): tall bare spruce; jogged, broken medium; short with the trunk forking at once; tall and slim with a Y crown. Limbs are long staircases climbing up and out, with forks leaving them part-way along (steeper or shallower, half a unit to the side so no faces are shared). Nothing under 1 voxel (~2.8 px). Colour lightened a little (`deadwood` 0x56402f, trunk 0x3f2d22) so the limbs show at night. **About 12 trees per stand (11 and 12)**, placed by dart throwing so silhouettes don't overlap (15 x 18 unit exclusion); the odd pine is kept clear of them. Both stands stay at x 320 and 920.
+3. **Black and white dropped as a requirement.** Removed from CLAUDE.md (the rule and the handback screenshots) and SCOPE.md (the "night reads in black and white" decision and the measured grey levels). The B key stays. `tools/shots.js` and `tools/woods-shots.js` no longer make B&W shots, and the old ones are deleted from `handoff/`.
+4. SCOPE.md has the patch rules and the new dead stands.
 
 ## Checked
-- **1 px pan** (`tools/pan-check.js`, snow, smoke and train hidden, time held, 6 pans at each of 6 places, 459,360 px each): interior mismatches are **0** at 4 of 6 places by day and night, **4** at x=300 and **8** at x=330 (one 2:1 edge on pixel centres that flips; day and night identical). Everything else that differs is in the outer 8 px at the left and right edges, where new content is entering (4-15 px per place). The village leaving and arriving (shadows and all) are 0 interior. Full table in `handoff/pan-check.txt`.
-- **Flakes move with the world** (`tools/snow-check.js`): over a whole trip (5668 frames, 1895 units of slide) every tracked flake moves exactly with the scenery every frame, largest deviation 0.0000, including the loop-reset frame. **No jump at the reset.**
-- **Loop reset picture:** the frame just before the shift home (view 1340) and just after (view 0) are identical: 0 of 76,800 px, day and night. (This needed the shadow grid to be aligned to the village rather than the world origin; before that fix 413 px differed.)
-- **Dead stands read in black and white, day and night, and in CRT mode squeezed to 4:3:** looked at them all in `handoff/` (`woods-stand1-*`, `woods-stand2-*`, `woods-thin-*`; `-crt-*` is stretched at 1280x720, `-squeezed` is back at 4:3; `woods-dead-stands-sheet.png` has the overview). The dead trees read as dark, ragged vertical shapes against snow, nothing like the pines. In black and white at night they are the darkest things in the woods; where they stand against pines the contrast is mainly shape, since the pines are dark too.
-- **Frame rate and memory vs the last handoff build, same container, real time with `?debug=1`** (software GL, so compare the two, not the figure):
+- **No repeating stripe on neighbouring pines**, village and woods: looked at `handoff/tree-closeups-before-after.png` (zoom 3, colour; village forest and woods, old build left, new right). The before has a ring on every tier; the after has uneven patches, some tiers bare, and neighbours differ.
+- **Each dead tree reads as a separate bare tree**, day and night: `woods-stand1-*`, `woods-stand2-*`, `woods-dead-stands-sheet.png`. At night the limbs are dark against the blue snow but still show their forks.
+- **`tools/pan-check.js`: no new flicker.** Interior mismatches over 6 one-pixel pans at 6 places, day and night: 0 at four places, 3 at x=300 and 2 at x=330 (last round: 4 and 8; same cause, a slanted edge on pixel centres). Edge-band pixels (new content entering) are 1-13 per place. `handoff/pan-check.txt`.
+- Still true: flakes slide exactly with the world (deviation 0.0000, over a whole trip), and the frame before the shift home equals the one after (0 of 76,800 px, day and night). CRT check: 0 of 76,800 differ at 1280x720 and 1920x1080.
+- **Draw calls, memory, frame rate vs the last handoff** (same container; software GL):
 
-  | Where | Before (fps avg / min) | Now (fps avg / min) |
+  | | Last handoff | Now |
   |---|---|---|
-  | Village, no trip | 21.2 / 16.8 | 20.2 / 18.4 |
-  | Gliding, village in view | 18.4 / 15.1 | 22.1 / 19.2 |
-  | Woods and scene | 28.3 / 20.2 | 29.2 / 22.4 |
+  | Draw calls, village (with shadow pass / without) | 52 / 39 | 52 / 39 |
+  | Draw calls, peak on a trip | 56 | 57 (4 dead-tree meshes in a stand chunk) |
+  | Heap after 4 trips | 21.67 MB | 22.01 MB (21.95, 21.93, 21.89, 22.01: level) |
+  | Geometries / shaders | 38 / 13 | 40 / 14 (the tree material has its own shader, compiled at load) |
+  | fps, village, no trip | 20.2 | 24.9 |
+  | fps, gliding, village in view | 22.1 | 26.0 |
+  | fps, woods | 29.2 | 29.2 (min 23.4; was 22.4) |
 
-  Draw calls: village 52 with the shadow pass (same), peak 56 on a trip (same); woods frames average about 34 either way. Triangles in the woods drop from ~140k to ~105k.
-- **Memory across 4 simulated trips** (`tools/trip-check.js`, after GC): start 19.96 MB, then 21.54, 21.59, 21.61, 21.67 MB (before: 19.83, 21.25, 21.41, 21.45, 21.46). Level after the first trip (+0.02 to 0.06 MB per trip). It's about 0.2 MB higher than before (the dead-tree shapes and the extra flakes). Geometries 38 (was 36: the two dead shapes), textures 6, shaders 13, as before.
-- Per-frame view steps in a trip are unchanged (0 or 1 px, 4 frames of 2 px, plus the one shift home). No errors in the console in any run.
-- CRT check (`tools/crt-check.js`): 0 of 76,800 source pixels differ at 1920x1080. At 1280x720 it showed **1 pixel** on the first run in 2 of 3 sessions and 0 on every other run (the old build showed 0 in my one run of it). I haven't found what it is.
+  The fps rows are higher than last time on the same code path, so treat them as "no worse", not as a gain: the container's speed varies between runs. **Triangles are up a lot**: village frame 326k to 507k with the shadow pass (250k to 350k without), woods frame about 105k to 212k. Each patch is a small box, and hidden patches are still sent to the GPU (collapsed to nothing in the vertex shader). Software GL didn't mind; a weak TV box might. If it does, the cheap cuts are fewer cells per ring (longer minimum runs) or dropping patches on the bottom tiers.
+- Per-frame view steps in a trip unchanged (0 or 1 px; 4 frames of 2 px). No console errors in any run.
 
 ## Not checked
-- Not run on your TV or your machine; the frame rates above are software rendering.
-- I haven't watched the whole trip in real time myself; I looked at stills and ran the checks.
-- The one-pixel CRT difference above is unexplained.
-- Shadows in the woods: the trip's trees cast none, as before.
-- Dead trees are quite dark brown (0x3b2a22 / 0x2f2019). If you want them more distinct from the dark pines at night, the palette entries are `deadwood` and `deadwood2` in `src/vox.js`.
+- Not on your TV or machine; I haven't watched a whole trip in real time. Frame rates are software rendering.
+- The patch pattern was judged on stills (day), plus the dead stands at night. I didn't look at every pine at dusk.
+- Hidden snow patches still cast shadow (the shadow pass doesn't hide them); the effect is a few unit of shadow inside the tree's own silhouette, and I haven't seen it.
 
 ## Questions for you
-- Are the dead stands where you want them (x 320 and 920), and is about 20 dead trees each right, or do you want fewer?
-- Is the snow line on every pine tier (village included) what you want? It is the intended, stable version of the old look, but it's more snow than you'd ever see on the flickering one.
-- Do you want the clump size or the clearings changed? (`CLEARINGS`, `CLUMP_LO/HI` in `plantChunk`.)
+- Is the snow now too sparse? Patches show on roughly a third to a half of ring cells (top more, bottom less). The numbers are `cover` in `treeGeometry` (0.35 to 0.85) and the 0.2/0.65-1.35 factor in `pineSnowMaterial`.
+- Are about 12 dead trees per stand right, or fewer still?
+- Is the triangle rise a concern for the real hardware? If so I'll cut the cell count.
 
-Screenshots are in `handoff/`: the usual day, dusk, night and black and white set refreshed, the six trip stages and `trip-loop-sheet.png`, the woods and dead-stand shots, `tree-closeups-before-after.png`.
+Screenshots in `handoff/` (colour only): day, dusk, night, wide 16:9, CRT at 1280x720 and 1920x1080 with the squeezed 4:3 versions; the six trip stages and `trip-loop-sheet.png`; the woods and both dead stands, day and night, normal and CRT (stretched and squeezed 4:3); `woods-dead-stands-sheet.png`; `tree-closeups-before-after.png`.

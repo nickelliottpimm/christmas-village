@@ -131,43 +131,105 @@ function colorBox(w, h, d, color, matrix) {
   return g.applyMatrix4(matrix);
 }
 
-// forest tree shapes: trunk and stepped tiers with snow caps, built from a handful of boxes (few triangles).
-// Tier k is a pine box (width 2k+1, 3 high). Its snow band sits on top of it, 1 high, and is 2k wide: 0.5 wider
-// each side than the tier above (width 2k-1, which starts at the same height), so no two faces share a plane
-// (they z-fought and flickered). The top tier's cap is a single 1x1 voxel on its 3-wide box, with nothing beside it.
+// Pine snow is patches, not a ring. Each tier's snow sits on its top ring (cells 1 wide, 1 high), broken into runs of
+// 2-5 cells (never thinner than 2 units). Every patch carries (r, cover, tier) in the attribute aSnow; the tree
+// material hides a patch (collapses it to the instance origin) unless fract(r + seed) < cover * factor, where the seed
+// comes from the instance's position, so the same trees get the same snow on every load. Cover is higher near the
+// top; the factor is drawn per tree and tier, so some tiers come out nearly bare; r is drawn per patch, so the two
+// visible sides never mirror. No two patches overlap or share a plane; each patch's faces are top and three sides
+// (no bottom, no face turned to the tree), which keeps the triangle count down.
+const tagSnow = (g, r = -1, cover = 0, tier = 0) => {
+  const n = g.attributes.position.count, a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) a.set([r, cover, tier], i * 3);
+  g.setAttribute('aSnow', new THREE.BufferAttribute(a, 3));
+  return g;
+};
+const dropFaces = (g, faces) => { // BoxGeometry faces in order: +x, -x, +y, -y, +z, -z (6 indices each)
+  const idx = g.index.array, keep = [];
+  for (let f = 0; f < 6; f++) if (!faces.includes(f)) for (let i = 0; i < 6; i++) keep.push(idx[f * 6 + i]);
+  g.setIndex(keep);
+  return g;
+};
 function treeGeometry(tiers) {
   const parts = [], M = new THREE.Matrix4();
-  parts.push(colorBox(2, 3, 2, C.trunk, M.makeTranslation(0, 1.5, 0)));
+  parts.push(tagSnow(colorBox(2, 3, 2, C.trunk, M.makeTranslation(0, 1.5, 0))));
   let y = 3;
   for (let k = tiers; k >= 1; k--) {
     const w = 2 * k + 1;
-    parts.push(colorBox(w, 3, w, k % 2 ? C.pine : C.pine2, M.makeTranslation(0, y + 1.5, 0)));
-    const sw = k === 1 ? 1 : 2 * k;
-    parts.push(colorBox(sw, 1, sw, k === 1 ? C.snow : C.snow2, M.makeTranslation(0, y + 3.5, 0)));
+    parts.push(tagSnow(colorBox(w, 3, w, k % 2 ? C.pine : C.pine2, M.makeTranslation(0, y + 1.5, 0))));
+    if (k === 1) parts.push(tagSnow(colorBox(1, 1, 1, C.snow, M.makeTranslation(0, y + 3.5, 0)))); // the top: always snow
+    else {
+      const cover = 0.35 + 0.5 * (1 - (k - 1) / (tiers - 1));
+      // ring cells: x sides run over z in [-k, k) (corners included); z sides over x in [-k+1, k-1)
+      for (let side = 0; side < 4; side++) {
+        const onX = side < 2, sign = side % 2 ? -1 : 1, n = onX ? 2 * k : 2 * k - 2, start = onX ? -k : -k + 1;
+        let at = 0, run = 0;
+        while (at < n) {
+          let len = 2 + Math.floor(hash(tiers * 16 + k, side * 8 + run, 91) * 3); // 2..4
+          if (n - at - len === 1) len++;
+          if (at + len > n) len = n - at;
+          const r = hash(tiers * 16 + k, side * 8 + run, 92), a = start + at, o = sign > 0 ? k - 1 : -k;
+          const g = onX ? colorBox(1, 1, len, C.snow2, M.makeTranslation(o + 0.5, y + 3.5, a + len / 2))
+                        : colorBox(len, 1, 1, C.snow2, M.makeTranslation(a + len / 2, y + 3.5, o + 0.5));
+          dropFaces(g, [3, onX ? (sign > 0 ? 1 : 0) : (sign > 0 ? 5 : 4)]);
+          parts.push(tagSnow(g, r, cover, k));
+          at += len; run++;
+        }
+      }
+    }
     y += 3;
   }
   return mergeGeometries(parts);
 }
-// dead trees: dark trunk (2x2) with chunky stepped limbs, 1 voxel thick at the least (a cube is ~2.8 px across),
-// no snow. Narrow and ragged, nothing like the stacked tiers of a pine. A: a tall bare spruce, short limbs
-// alternating down the trunk, each drooping at its tip. B: a broken trunk with a jog in it, one long limb
-// with an upturned broken end, and two short stubs.
+// the tree material: hides snow patches as described above (instanced meshes only)
+function pineSnowMaterial() {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true });
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aSnow;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+if (aSnow.x >= 0.0) {
+  float seed = fract(instanceMatrix[3].x * 0.7548776662 + instanceMatrix[3].z * 0.5698402910);
+  float tj = fract(seed * 91.7 * (aSnow.z + 1.3) + aSnow.z * 0.371);
+  float fac = tj < 0.22 ? 0.2 : 0.65 + 0.7 * tj;
+  if (fract(aSnow.x + seed * 7.31) >= aSnow.y * fac) transformed = vec3(0.0);
+}
+#endif`);
+  };
+  m.customProgramCacheKey = () => 'pine-snow-patches';
+  return m;
+}
+// dead trees: dark trunk (2x2) with long, forked, uneven limbs that climb up and out in steps. Every part is at least
+// 1 voxel thick (a cube is ~2.8 px across); no snow. A limb is a staircase of boxes: `run` across and `rise` up per step,
+// each box 0.5 longer than its stride so neighbours overlap and the limb is solid. A fork leaves a limb part-way up,
+// steeper or shallower than it and half a unit to one side, so no two faces share a plane.
 function deadGeometry(kind) {
   const parts = [], M = new THREE.Matrix4(), D = C.deadwood, D2 = C.deadwood2;
-  const box = (w, h, d, x, y, z = 0, c = D) => parts.push(colorBox(w, h, d, c, M.makeTranslation(x, y + h / 2, z)));
-  if (kind === 0) {
-    box(2, 18, 2, 0, 0, 0, D2); box(1, 2, 1, 0, 18, 0);       // trunk and a bare tip
-    box(4, 1, 1, 3, 5); box(1, 1, 1, 4.5, 4);                  // limbs: right, drooping at the tip
-    box(3, 1, 1, -2.5, 8); box(1, 1, 1, -3.5, 7);
-    box(3, 1, 1, 2.5, 11); box(1, 1, 1, 3.5, 10);
-    box(2, 1, 1, -2, 14); box(1, 1, 1, -2.5, 13);
-    box(2, 1, 1, 2, 16); box(1, 1, 1, 2.5, 15);
-    box(1, 1, 3, 0, 9, 2.5); box(1, 1, 3, 0, 13, -2.5);       // one toward the camera, one away
-  } else {
-    box(2, 9, 2, 0, 0, 0, D2); box(2, 5, 2, 0.5, 9, 0, D2); box(1, 2, 1, 1, 14); // trunk with a jog, a broken top
-    box(5, 1, 1, 3.5, 6); box(1, 3, 1, 5.5, 7);                // long limb, upturned broken end
-    box(2, 1, 1, -2, 4); box(1, 1, 1, -2.5, 3);                // short stub, drooping
-    box(1, 1, 3, 0.5, 11, 2.5); box(1, 2, 1, 0.5, 12, 3.5);    // a limb toward the camera, turned up
+  const box = (w, h, d, x, y, z = 0, c = D) => parts.push(tagSnow(colorBox(w, h, d, c, M.makeTranslation(x, y + h / 2, z))));
+  // axis 'x' or 'z', dir +1/-1, from distance d0 along the axis, height y0; off = sideways offset
+  const limb = (axis, dir, d0, y0, n, rise = 1, off = 0, fork = null) => {
+    const run = rise === 1 ? 1.5 : 1;
+    for (let i = 0; i < n; i++) {
+      const c = dir * (d0 + run * i + (run + 0.5) / 2), y = y0 + rise * i;
+      if (axis === 'x') box(run + 0.5, 1, 1, c, y, off); else box(1, 1, run + 0.5, off, y, c);
+      if (fork && fork[0] === i) limb(axis, dir, d0 + run * i + 0.5, y + 1, fork[1], rise === 1 ? 2 : 1, off + (dir > 0 ? 0.5 : -0.5), null);
+    }
+  };
+  const stem = (h, c = D2, x = 0) => box(2, h, 2, x, 0, 0, c);
+  if (kind === 0) {            // tall, bare spruce: limbs alternate down the trunk, the upper ones short
+    stem(16); box(1, 6, 1, 0, 16);
+    limb('x', 1, 1, 6, 4, 1, 0, [1, 2]); limb('x', -1, 1, 10, 3, 2); limb('z', 1, 1, 8, 3, 1, 0, [1, 2]);
+    limb('x', -1, 1, 14, 2); limb('x', 1, 1, 16, 2); limb('z', -1, 1, 12, 2);
+  } else if (kind === 1) {     // medium, a jog in the trunk, a broken top
+    stem(8); box(2, 5, 2, 0.5, 8, 0, D2); box(1, 2, 1, 1, 13);
+    limb('x', -1, 1, 5, 5, 1, 0, [3, 2]); limb('x', 1, 1, 8, 3, 2); limb('z', -1, 1, 10, 2);
+  } else if (kind === 2) {     // short, the trunk forks in two at once, one fork longer
+    stem(5);
+    limb('x', -1, 0, 5, 4, 2, 0, [2, 2]); limb('x', 1, 0, 5, 3, 1, 0, [1, 2]); limb('z', 1, 1, 7, 2);
+  } else {                     // tallest and slimmest: a few limbs, a Y at the crown
+    stem(20); box(1, 6, 1, 0, 20);
+    limb('x', 1, 1, 9, 3, 1, 0, [1, 2]); limb('x', -1, 1, 14, 2); limb('z', 1, 1, 12, 2);
+    limb('x', 1, 0, 20, 2, 2); limb('x', -1, 0, 21, 2, 2);
   }
   return mergeGeometries(parts);
 }
@@ -245,7 +307,7 @@ export function buildVillage(world) {
   const blocked = (x, z, m = 0) => segDist(x, z, ROAD) < 4 + m || segDist(x, z, STREAM) < 6 + m || nearTrack(x, z, 5 + m);
 
   /* ---------- trees: thinner forest with a ragged edge, a few across the top; 4 reused shapes ---------- */
-  const tree = (x, z, shape) => treeM[shape].push(new THREE.Matrix4().makeTranslation(x, groundY(x, z), z));
+  const tree = (x, z, shape) => treeM[shape].push(new THREE.Matrix4().makeRotationY(Math.floor(hash(Math.floor(x * 8), Math.floor(z * 8), 48) * 4) * Math.PI / 2).setPosition(x, groundY(x, z), z)); // turned in 90 degree steps by position
   // keep-clear windows in screen units: [sx, sy, half width, below, above]. Trees in front (below) would hide
   // the feature, so the window reaches further down than up.
   const openings = [[...CABIN, 15, 24, 8], ...DEER.map(([sx, sy]) => [sx, sy, 7, 22, 4])];
@@ -593,9 +655,9 @@ export function buildVillage(world) {
   village.add(sleepers);
 
   /* ---------- forest meshes ---------- */
-  const treeShapeMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const treeShapeMat = pineSnowMaterial();
   const TREE_GEO = TREE_TIERS.map(t => treeGeometry(t));
-  const DEAD_GEO = [0, 1].map(k => deadGeometry(k));
+  const DEAD_GEO = [0, 1, 2, 3].map(k => deadGeometry(k));
   TREE_TIERS.forEach((tiers, s) => {
     const m = instanced(TREE_GEO[s], treeShapeMat, treeM[s]);
     m.instanceColor = null; m.castShadow = m.receiveShadow = true;
@@ -823,7 +885,20 @@ export function buildVillage(world) {
   };
   const CLEARINGS = [[225, -2, 24], [505, -60, 27], [835, 30, 25], [1110, -58, 28]]; // X, sy, radius (screen units)
   const STANDS = [[320, 24], [920, 24]];                                            // X, height above the line; 90 x 56 ellipse
-  const STAND_RX = 45, STAND_RY = 28;
+  const STAND_RX = 45, STAND_RY = 28, STAND_N = 12, SEP_X = 15, SEP_Y = 18; // ~12 dead trees; silhouettes kept apart by an ellipse of 15 x 18 units
+  const standCache = [];
+  function standTrees(si) { // dart throwing, in order of a hash: a candidate stays if clear of every tree already kept
+    if (standCache[si]) return standCache[si];
+    const [sx, up] = STANDS[si], cy = tripSy(sx) + up, out = [];
+    for (let n = 0; n < 160 && out.length < STAND_N; n++) {
+      const a = hash(n, si, 81) * Math.PI * 2, rad = Math.sqrt(hash(n, si, 82)), jx = sx + Math.cos(a) * rad * STAND_RX, jy = cy + Math.sin(a) * rad * STAND_RY;
+      const ty = tripSy(jx);
+      if (jy > ty - 18 && jy < ty + 6) continue;
+      if (out.some(([, ox, oy]) => ((jx - ox) / SEP_X) ** 2 + ((jy - oy) / SEP_Y) ** 2 < 1)) continue;
+      out.push([Math.floor(hash(n, si, 83) * 4), jx, jy]);
+    }
+    return (standCache[si] = out);
+  }
   const CLUMP_LO = 0.31, CLUMP_HI = 0.50;                                           // noise range between gap and clump
   function plantChunk(i, legacy = false) {
     const x0 = X0(i), x1 = x0 + CHUNK, scene = isScene(i), out = { pines: [], dead: [] };
@@ -842,17 +917,18 @@ export function buildVillage(world) {
       const [x, z] = Gf(jx, jy);
       out.pines.push([Math.floor(hash(X, sy, 53) * 4), x, z]);
     }
-    if (!legacy && !scene) for (const [sx, up] of STANDS) { // dead stand: jittered grid inside the ellipse
-      const cy = tripSy(sx) + up;
-      for (let X = sx - STAND_RX; X < sx + STAND_RX; X += 11) for (let sy = cy - STAND_RY; sy < cy + STAND_RY; sy += 9) {
-        const jx = X + (hash(X, sy, 71) - 0.5) * 8, jy = sy + (hash(X, sy, 72) - 0.5) * 6, ty = tripSy(jx);
-        if (jx < x0 || jx >= x1) continue;
-        if (Math.hypot((jx - sx) / STAND_RX, (jy - cy) / STAND_RY) > 1 || hash(X, sy, 73) > 0.62) continue;
-        if (jy > ty - 18 && jy < ty + 6) continue;
-        const [x, z] = Gf(jx, jy);
-        out.dead.push([hash(X, sy, 74) < 0.5 ? 0 : 1, x, z, hash(X, sy, 75) < 0.5]);
-      }
+    if (!legacy && !scene) for (let si = 0; si < STANDS.length; si++) for (const [kind, jx, jy] of standTrees(si)) { // the dead stands
+      if (jx < x0 || jx >= x1) continue;
+      const [x, z] = Gf(jx, jy);
+      out.dead.push([kind, x, z]);
     }
+    if (!legacy && !scene) out.pines = out.pines.filter(([, x, z]) => { // no odd pine on top of a dead tree
+      for (let si = 0; si < STANDS.length; si++) for (const [, jx, jy] of standTrees(si)) {
+        const [dx, dz] = Gf(jx, jy);
+        if (Math.hypot(x - dx, z - dz) < 9) return false;
+      }
+      return true;
+    });
     return out;
   }
   function buildChunk(i) {
@@ -875,8 +951,10 @@ export function buildVillage(world) {
     // trees: woods in uneven clumps with open clearings and one dead stand per stretch; sparse in the scene.
     // The line and a band in front of it are kept clear.
     const plan = plantChunk(i), mats = TREE_TIERS.map(() => []), dead = DEAD_GEO.map(() => []);
-    for (const [k, x, z] of plan.pines) mats[k].push(new THREE.Matrix4().makeTranslation(x, 0, z));
-    for (const [k, x, z, flip] of plan.dead) dead[k].push(new THREE.Matrix4().makeRotationY(flip ? Math.PI : 0).setPosition(x, 0, z));
+    // turned in 90 degree steps, by position, so neighbours don't match
+    const turn = (x, z, sd) => Math.floor(hash(Math.floor(x * 8), Math.floor(z * 8), sd) * 4) * Math.PI / 2;
+    for (const [k, x, z] of plan.pines) mats[k].push(new THREE.Matrix4().makeRotationY(turn(x, z, 48)).setPosition(x, 0, z));
+    for (const [k, x, z] of plan.dead) dead[k].push(new THREE.Matrix4().makeRotationY(turn(x, z, 49)).setPosition(x, 0, z));
     const addTrees = (geo, list) => {
       if (!list.length) return;
       const im = instanced(geo, treeShapeMat, list);

@@ -1,5 +1,5 @@
-// Screenshots of the trip's woods: both dead stands and a thinned stretch, each by day, by night, in black and white
-// and in CRT mode (stretched at 1280x720, and squeezed back to 4:3). 960x720 = 3x the 320x240 base.
+// Screenshots of the trip's woods: both dead stands and a thinned stretch, each by day and by night
+// in colour, and in CRT mode (stretched at 1280x720, and squeezed back to 4:3). 960x720 = 3x the 320x240 base.
 // usage (from the repo root, after npm run build): NODE_PATH=$(npm root -g) node tools/woods-shots.js . handoff
 const { chromium } = require('playwright');
 const path = require('path');
@@ -26,7 +26,7 @@ const path = require('path');
     await p.close();
   };
   for (const [name, X] of places) {
-    await shoot('', { width: 960, height: 720 }, [[`woods-${name}-day`, X, 0.5], [`woods-${name}-night`, X, 0.92], [`woods-${name}-bw-day`, X, 0.5, 1], [`woods-${name}-bw-night`, X, 0.92, 1]]);
+    await shoot('', { width: 960, height: 720 }, [[`woods-${name}-day`, X, 0.5], [`woods-${name}-night`, X, 0.92]]);
     await shoot('?crt=1', { width: 1280, height: 720 }, [[`woods-${name}-crt-night`, X, 0.92], [`woods-${name}-crt-day`, X, 0.5]]);
   }
   console.log('errors:', JSON.stringify(errs));

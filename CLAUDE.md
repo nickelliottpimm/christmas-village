@@ -9,7 +9,7 @@ Read SCOPE.md before planning or building.
 - Render low-res (320x240 base), integer-scaled, hard edges.
 - Design 4:3 first. Keep important things about 10% in from the edges.
 - Nothing thinner than 2 pixels. Avoid pure white.
-- Separate things by brightness as well as colour (must read in black and white).
+- This is a colour project. Judge the look in colour, in normal and in CRT mode squeezed to 4:3. Black and white is not a check (the B key stays).
 - Fixed camera. 6-minute day loop. Snow always on the ground, falling sometimes.
 - Must survive being left running for hours.
 
@@ -24,4 +24,4 @@ Read SCOPE.md before planning or building.
 - Record decisions in SCOPE.md.
 
 ## Handback
-End every session by overwriting `HANDOFF.md` at the repo root and pushing. It says: what changed, what was checked and what was not, questions for the owner, and the branch name. Put day, dusk, night and black-and-white screenshots in `handoff/`, replacing the old ones.
+End every session by overwriting `HANDOFF.md` at the repo root and pushing. It says: what changed, what was checked and what was not, questions for the owner, and the branch name. Put day, dusk and night screenshots in colour in `handoff/` (normal, and CRT squeezed to 4:3), replacing the old ones. No black-and-white screenshots.
