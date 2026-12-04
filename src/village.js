@@ -788,9 +788,9 @@ export function buildVillage(world) {
   // follows the curve. Off screen means past screen x +-170 (beyond even a 21:9 picture).
   const MAXV = 12, ACC = 2.5, DWELL = 9, OFFS = [0, -12, -23, -34];
   const S_LEFT = sAt(-170), S_RIGHT = sAt(170), entry = dir => (dir > 0 ? S_LEFT - 10 : S_RIGHT + 10);
-  const train = { state: 'gap', timer: 4, dir: 1, a: S_LEFT, v: 0, stops: [] };
+  const train = { state: 'gap', timer: 4, dir: 1, a: S_LEFT, v: 0, stops: [], dwell: [] };
   // a trip: from the village halt, stop at the placeholder halt, then at the village halt again one loop on
-  const TRIP_STOPS = [sAt(TRIP_B) + 17, sAt(TRIP_L + HALT_A) + 17], TRIP_DS = sAt(TRIP_L + HALT_A) - sAt(HALT_A);
+  const TRIP_STOPS = [sAt(TRIP_B) + 17, sAt(TRIP_L + HALT_A) + 17], TRIP_DWELL = [20, DWELL], TRIP_DS = sAt(TRIP_L + HALT_A) - sAt(HALT_A);
   const trip = { active: false, want: false, camX: 0, shownX: 0, villageX: 0, villageShown: true, loops: 0 };
   const locoChimney = new THREE.Vector3();
   function placeTrain() {
@@ -815,11 +815,11 @@ export function buildVillage(world) {
       const stopA = T.stops.length ? T.stops[0] : HALT_S + T.dir * 17, dist = (stopA - T.a) * T.dir; // centred on the platform
       T.v = Math.max(0.6, Math.min(MAXV, T.v + ACC * dt, Math.sqrt(2 * ACC * Math.max(0, dist)))); // speeds up, then brakes
       T.a += T.dir * Math.min(T.v * dt, Math.max(0, dist));
-      if (dist <= 0.01) { T.state = 'dwell'; T.timer = DWELL; T.v = 0; }
+      if (dist <= 0.01) { T.state = 'dwell'; T.timer = T.stops.length && T.dwell.length ? T.dwell[0] : DWELL; T.v = 0; }
     } else if (T.state === 'dwell') {
       T.timer -= dt;
       if (T.timer <= 0) {
-        if (T.stops.length) T.stops.shift();
+        if (T.stops.length) { T.stops.shift(); T.dwell.shift(); }
         if (T.stops.length) T.state = 'in';                       // on to the next stop of the trip
         else if (trip.active) { endTrip(); T.state = 'out'; }    // back at the village: shift everything home
         else if (T.dir > 0 && (trip.want || Math.random() < 0.25)) { startTrip(); T.state = 'in'; } // now and then, a trip
@@ -836,7 +836,7 @@ export function buildVillage(world) {
 
   /* ---------- the trip: camera glide, scene chunks loaded near the screen, the village swapped out of sight ---------- */
   const OFFX = X => SXK * X; // world shift for X screen units along the line: (+OFFX, 0, -OFFX)
-  function startTrip() { trip.active = true; trip.want = false; train.stops = TRIP_STOPS.slice(); }
+  function startTrip() { trip.active = true; trip.want = false; train.stops = TRIP_STOPS.slice(); train.dwell = TRIP_DWELL.slice(); }
   function endTrip() { // the train stands at the village halt one loop on: shift everything back by the loop length
     train.a -= TRIP_DS; trip.camX -= TRIP_L; trip.loops++; trip.active = false;
     setVillage(0); pan(true); placeTrain();
@@ -902,13 +902,17 @@ export function buildVillage(world) {
   const CLUMP_LO = 0.31, CLUMP_HI = 0.50;                                           // noise range between gap and clump
   function plantChunk(i, legacy = false) {
     const x0 = X0(i), x1 = x0 + CHUNK, scene = isScene(i), out = { pines: [], dead: [] };
-    const stepX = scene ? 24 : 9, stepY = scene ? 18 : 8;
+    const stepX = 9, stepY = 8;
     for (let X = x0; X < x1; X += stepX) for (let sy = -88; sy < 80; sy += stepY) {
       const jx = X + (hash(X, sy, 51) - 0.5) * stepX * 0.8, jy = sy + (hash(X, sy, 52) - 0.5) * stepY * 0.8, ty = tripSy(jx);
       if (jy > ty - 18 && jy < ty + 6) continue;
-      if (scene && Math.abs(jx - TRIP_B) < 45 && Math.abs(jy - ty) < 34) continue; // open snow round the halt
-      if (!scene && hash(X, sy, 54) > 0.88) continue;
-      if (!scene && !legacy) {
+      if (hash(X, sy, 54) > 0.88) continue;
+      if (scene && !legacy) { // the workshop's clearing: open snow in an ellipse, a quiet foreground, dense pines round and behind
+        const dx = jx - WS_X, ex = dx / 66, ey = (jy - (WS_Y + 30)) / 44;
+        if (ex * ex + ey * ey < 1) continue;
+        if (jy < ty - 18 && Math.abs(dx) < 80) continue;
+        if (hash(X, sy, 56) >= (Math.abs(dx) < 120 ? 0.9 : 0.1 + 0.92 * smooth(CLUMP_LO, CLUMP_HI, vnoise(jx, jy, 38, 61)))) continue;
+      } else if (!scene && !legacy) {
         let keep = 0.05 + 0.92 * smooth(CLUMP_LO, CLUMP_HI, vnoise(jx, jy, 38, 61));
         for (const [cx, cy, r] of CLEARINGS) if (Math.hypot(jx - cx, (jy - cy) * 1.25) < r + (hash(X, sy, 55) - 0.5) * 5) keep = 0;
         for (const [sx, up] of STANDS) if (Math.hypot((jx - sx) / STAND_RX, (jy - tripSy(sx) - up) / STAND_RY) < 1) keep = 0.1; // the odd pine
@@ -931,19 +935,247 @@ export function buildVillage(world) {
     });
     return out;
   }
+  /* ---------- Santa's workshop: the trip's one scene, at the stop (screen x WS_X) ----------
+     Built in the chunk that holds TRIP_B. One voxel mesh in the line's own frame (x along the line = screen right,
+     z toward the camera, 2 z units = 1 screen unit of height), so every face is flat to the screen. Its glow is
+     instanced boxes and planes that reuse the village's materials; no real lights. */
+  const WS_X = TRIP_B + 17, WS_Y = tripSy(TRIP_B), WS_PUFFS = 10;
+  const wsBox = new THREE.BoxGeometry(1, 1, 1);
+  let ws = null; // the live workshop: its lights, to be driven by update()
+  const FZ = -8; // the frame sits 8 z units (4 screen units) above the line, so the train doesn't cover the hall's foot
+  const WS_FRAME = (() => {
+    const [ox, oz] = Gf(WS_X, WS_Y), q = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI / 4);
+    return new THREE.Matrix4().compose(new THREE.Vector3(ox, 0, oz).add(new THREE.Vector3(0, 0, FZ).applyQuaternion(q)), q, new THREE.Vector3(1, 1, 1));
+  })();
+  const wsPos = (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(WS_FRAME);
+  function buildWorkshop(g, parts) {
+    const v = new Vox();
+    const at = (x, y, z, sx = 1, sy = 1, sz = 1, rx = 0) => new THREE.Matrix4().multiplyMatrices(WS_FRAME,
+      new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, 0)), new THREE.Vector3(sx, sy, sz)));
+    const lights = [], kinds = [], spillL = [], poolL = [], discs = [];
+    const light = (m, kind) => { lights.push(m); kinds.push(kind); };
+    const stone = (x, y, z) => ((x * 7 + z * 3 + y) & 3) === 0 ? C.stone2 : C.stone;
+    const TROD = 0x9fb0cf, TROD2 = 0x95a6c6; // trodden snow: a shade under the snow
+    let slabN = 0;
+    const slab = (x, z, w, d, col, y, h) => { if (h === undefined) { h = 0.3 + 0.03 * slabN++; y = h / 2; } parts.push(part(S0 + x, z + FZ, y, w, h, d, col)); }; // flat ground cover, each a hair higher than the last: no coplanar tops
+    const S0 = sAt(WS_X);
+
+    /* the main hall: the front wall and the roof are what the camera sees, but all four walls are built */
+    const WH = 22, MX0 = -57, MX1 = 0, MZ0 = -58, MZ1 = -35, ZF = MZ1 + 1;   // ZF: the front face
+    const logs = (x, y) => ((y >> 1) & 1 ? C.timber : C.timber2);
+    v.box(MX0, 0, MZ0, MX1, 1, MZ1, (x, y, z) => stone(x, y, z));
+    for (let y = 2; y < WH; y++) for (let x = MX0; x <= MX1; x++) for (let z = MZ0; z <= MZ1; z++) {
+      const edge = x < MX0 + 2 || x > MX1 - 2 || z < MZ0 + 2 || z > MZ1 - 2;
+      if (!edge) continue;
+      const post = x < MX0 + 2 || x > MX1 - 2;
+      v.set(x, y, z, post ? C.timber : logs(x, y));
+    }
+    // roof: steep, solid, red with snow lying in patches; the end walls rise to it
+    const rows = z => Math.min(z - (MZ0 - 1), (MZ1 + 2) - z);               // 0 at the eaves
+    const rise = z => Math.floor(rows(z) * 1.3);
+    for (let z = MZ0 - 1; z <= MZ1 + 2; z++) for (let x = MX0 - 1; x <= MX1 + 1; x++) {
+      const base = WH + rise(z), end = x === MX0 - 1 || x === MX1 + 1, eave = rows(z) === 0;
+      for (let y = WH; y <= base; y++) v.set(x, y, z, end && y < base - 1 ? C.timber : C.red);
+      const snowy = !eave && !end && hash(x >> 1, z, 5) < 0.1 + 0.8 * Math.pow(rows(z) / 13, 1.6) + 0.25 * (hash(x >> 3, z >> 1, 8) - 0.5);
+      v.set(x, base + 1, z, end || eave ? C.red : snowy ? (hash(x, z, 6) < 0.2 ? C.snow2 : C.snow) : C.red);
+      if (!end && !eave && rows(z) > 6 && hash(x >> 1, z, 7) < 0.5) v.set(x, base, z, C.snow);
+    }
+    // an opening through the 2-thick front wall: trim round it, a cross of bars, a lit pane behind
+    const opening = (x0, x1, y0, y1, zf, bars, kind) => {
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { v.del(x, y, zf); v.del(x, y, zf - 1); }
+      for (let x = x0 - 1; x <= x1 + 1; x++) { v.set(x, y0 - 1, zf, C.cream); v.set(x, y0 - 1, zf - 1, C.cream); v.set(x, y1 + 1, zf, C.cream); v.set(x, y1 + 1, zf - 1, C.cream); }
+      for (let y = y0; y <= y1; y++) for (const x of [x0 - 1, x1 + 1]) { v.set(x, y, zf, C.cream); v.set(x, y, zf - 1, C.cream); }
+      if (bars) {
+        const mx = (x0 + x1) >> 1, my = (y0 + y1) >> 1;
+        for (let y = y0; y <= y1; y++) v.set(mx, y, zf, C.timber);
+        for (let x = x0; x <= x1; x++) v.set(x, my, zf, C.timber);
+      }
+      const w = x1 - x0 + 1, h = y1 - y0 + 1, xc = (x0 + x1 + 1) / 2, yc = (y0 + y1 + 1) / 2;
+      light(at(xc, yc, zf - 0.7, w, h, 0.3), kind);
+    };
+    const wallGlow = (x0, x1, y0, zf) => {
+      const w = x1 - x0 + 1, xc = (x0 + x1 + 1) / 2;
+      spillL.push(at(xc, (y0 - 1) / 2 + 1, zf + 1.1, w + 4, y0 + 1));
+      poolL.push(at(xc, 0.35, zf + 4.5, w + 6, 10, 1, -Math.PI / 2));
+    };
+    opening(MX0 + 3, MX0 + 10, 9, 17, MZ1, true, 0);  wallGlow(MX0 + 3, MX0 + 10, 9, ZF);
+    opening(MX1 - 10, MX1 - 3, 9, 17, MZ1, true, 0);  wallGlow(MX1 - 10, MX1 - 3, 9, ZF);
+
+    /* the porch: a gable across the middle of the front, the great door under it */
+    const CX = -28, PX0 = CX - 11, PX1 = CX + 10, PZ1 = -28, PZF = PZ1 + 1;     // porch x -39..-18, front face at z -27
+    for (let y = 2; y < WH; y++) for (let x = PX0; x <= PX1; x++) for (let z = MZ1 + 1; z <= PZ1; z++) {
+      const edge = x < PX0 + 2 || x > PX1 - 2 || z > PZ1 - 2;
+      if (edge) v.set(x, y, z, x < PX0 + 2 || x > PX1 - 2 ? C.timber : logs(x, y));
+    }
+    v.box(PX0, 0, MZ1 + 1, PX1, 1, PZ1, (x, y, z) => stone(x, y, z));
+    const GH = 13;                                                             // gable height above the eaves
+    for (let k = 0; k <= GH; k++) {
+      const half = Math.round(11 - k * 0.84), y = WH + k;
+      if (half < 1) break;
+      for (let x = CX - half; x <= CX + half - 1; x++) {
+        const rim = x < CX - half + 2 || x >= CX + half - 2 || k === GH || Math.round(11 - (k + 1) * 0.84) < 1;
+        for (let z = PZ1 - 1; z <= PZ1; z++) v.set(x, y, z, rim ? C.red : C.timber2);
+      }
+      for (const x of [CX - half, CX - half + 1, CX + half - 2, CX + half - 1]) // the slopes, running back to the main roof
+        for (let z = MZ1 + 1; z <= PZ1 - 2; z++) v.set(x, y, z, C.red);
+      v.set(CX - half, y + 1, PZ1, C.snow); v.set(CX - half + 1, y + 1, PZ1, C.snow);
+      v.set(CX + half - 1, y + 1, PZ1, C.snow); v.set(CX + half - 2, y + 1, PZ1, C.snow);
+    }
+    for (const sx of [-1, 1]) for (let k = 1; k <= GH - 2; k += 2) {  // snow along the slopes
+      const half = Math.round(11 - k * 0.84);
+      for (let z = MZ1 + 1; z <= PZ1 - 2; z++) v.set(sx < 0 ? CX - half : CX + half - 1, WH + k + 1, z, C.snow);
+    }
+    // the great door: wide open, warm inside; gold frame, two leaves swung out
+    const DX0 = CX - 4, DX1 = CX + 3, DY1 = 15;
+    for (let x = DX0; x <= DX1; x++) for (let y = 2; y <= DY1; y++) { v.del(x, y, PZ1); v.del(x, y, PZ1 - 1); }
+    for (let y = 2; y <= DY1 + 1; y++) for (const x of [DX0 - 1, DX1 + 1]) { v.set(x, y, PZ1, C.gold); v.set(x, y, PZ1 - 1, C.gold); }
+    for (let x = DX0 - 1; x <= DX1 + 1; x++) { v.set(x, DY1 + 1, PZ1, C.gold); v.set(x, DY1 + 1, PZ1 - 1, C.gold); }
+    for (const [x0, x1] of [[DX0 - 4, DX0 - 3], [DX1 + 3, DX1 + 4]]) v.box(x0, 2, PZ1 + 1, x1, DY1, PZ1 + 6, C.door); // leaves
+    v.box(DX0 - 2, 0, PZ1 + 1, DX1 + 2, 1, PZ1 + 3, C.stone2);              // step
+    light(at(CX, (2 + DY1 + 1) / 2 + 0.2, PZ1 - 1.2, 8, DY1 - 1, 0.3), 3);
+    poolL.push(at(CX, 0.35, PZF + 9, 18, 16, 1, -Math.PI / 2));
+    // windows beside the door
+    opening(PX0 + 3, PX0 + 7, 9, 15, PZ1, true, 0); wallGlow(PX0 + 3, PX0 + 7, 9, PZF);
+    opening(PX1 - 7, PX1 - 3, 9, 15, PZ1, true, 0); wallGlow(PX1 - 7, PX1 - 3, 9, PZF);
+    // round-ish window high in the gable, and the sign: a board hung under it
+    opening(CX - 2, CX + 1, WH + 2, WH + 6, PZ1, true, 0);
+    v.box(CX - 7, WH - 3, PZF, CX + 6, WH - 1, PZF, C.cream);                // sign board over the door
+    v.box(CX - 7, WH - 3, PZF, CX + 6, WH - 3, PZF, C.gold); v.box(CX - 7, WH - 1, PZF, CX + 6, WH - 1, PZF, C.gold);
+    for (let x = CX - 5; x <= CX + 4; x += 2) v.set(x, WH - 2, PZF, C.red);   // its lettering, as a row of dashes
+    v.box(CX - 1, WH + 12, PZ1 - 1, CX, WH + 17, PZ1, C.gold);        // a gold star on the apex
+    v.box(CX - 3, WH + 14, PZ1 - 1, CX + 2, WH + 15, PZ1, C.gold);
+    // chimney, through the back slope
+    const CHX0 = MX0 + 9, CHZ0 = MZ0 + 10;
+    v.box(CHX0, WH + 4, CHZ0, CHX0 + 4, WH + 24, CHZ0 + 3, (x, y) => hash(x, y, 9) < 0.3 ? C.stone2 : C.brick);
+    v.box(CHX0 - 1, WH + 25, CHZ0 - 1, CHX0 + 5, WH + 25, CHZ0 + 4, C.snow);
+    const smokeAt = wsPos(CHX0 + 2, WH + 27, CHZ0 + 1.5);
+
+    /* the yard */
+    // trodden paths and the plank crossing (flat; snow-blue, a shade darker than the snow)
+    slab(CX, -25, 12, 12, TROD);                  // door to the cross path
+    slab(-12, -21, 76, 8, TROD);                  // along the front of the hall
+    slab(19, -27, 8, 8, TROD2);                   // up to the sleigh
+    slab(33, -8, 6, 30, TROD);                    // down to the crossing
+    slab(33, 8, 7, 12, C.timber2, 0.95, 0.4);       // planks over the line
+    slab(21, 16, 30, 6, TROD);                    // along the platform's end
+    // platform on the near side, as the village's, without the shelter
+    parts.push(...strip(S0 - 37, S0 + 8, 6, 0.4, 0.8, 4.4, C.stone), ...strip(S0 - 37, S0 + 8, 4.1, 0.85, 0.15, 0.7, C.cream));
+
+    const gift = (x, y, z, w, h, d, col, rib) => {
+      v.box(x, y, z, x + w - 1, y + h - 1, z + d - 1, col);
+      v.box(x + (w >> 1), y + h - 1, z, x + (w >> 1), y + h - 1, z + d - 1, rib);              // ribbon over the top
+      v.box(x + (w >> 1), y, z + d - 1, x + (w >> 1), y + h - 1, z + d - 1, rib);              // and down the front
+      v.box(x, y + h - 1, z + (d >> 1), x + w - 1, y + h - 1, z + (d >> 1), rib);
+    };
+    // stacks by the hall's front, a pile at the platform's end
+    gift(-53, 0, -32, 6, 5, 5, C.red, C.gold); gift(-51, 5, -32, 5, 4, 4, C.giftGreen, C.cream); gift(-46, 0, -31, 4, 4, 4, C.elfBlue, C.gold);
+    gift(-15, 0, -32, 5, 4, 4, C.gold, C.red); gift(-11, 0, -31, 5, 5, 5, C.giftGreen, C.gold); gift(-14, 4, -32, 4, 4, 4, C.red, C.cream);
+    gift(11, 0, 15, 5, 4, 4, C.red, C.gold); gift(16, 0, 15, 4, 4, 4, C.elfBlue, C.cream); gift(13, 4, 15, 4, 3, 3, C.gold, C.red);
+    // the striped pole
+    for (let y = 0; y < 24; y++) v.box(-61, y, -29, -60, y, -28, ((y >> 1) & 1) ? C.cream : C.red);
+    v.box(-62, 24, -30, -59, 26, -27, C.gold);
+
+    /* the sleigh: red and gold, runners curling up at the front, facing the deer; sacks and parcels aboard */
+    const SX = 8, SZ = -36;
+    v.box(SX, 0, SZ + 1, SX + 21, 1, SZ + 2, C.gold); v.box(SX, 0, SZ + 7, SX + 21, 1, SZ + 8, C.gold);          // runners
+    v.box(SX + 20, 2, SZ + 1, SX + 22, 3, SZ + 2, C.gold); v.box(SX + 20, 2, SZ + 7, SX + 22, 3, SZ + 8, C.gold);
+    v.box(SX + 22, 4, SZ + 1, SX + 23, 5, SZ + 2, C.gold); v.box(SX + 22, 4, SZ + 7, SX + 23, 5, SZ + 8, C.gold);
+    for (const x of [SX + 3, SX + 13]) { v.box(x, 2, SZ + 1, x + 1, 2, SZ + 2, C.iron); v.box(x, 2, SZ + 7, x + 1, 2, SZ + 8, C.iron); } // struts
+    v.box(SX + 1, 3, SZ + 1, SX + 19, 3, SZ + 8, C.carriage);                                                       // floor
+    v.box(SX + 1, 4, SZ + 7, SX + 19, 7, SZ + 8, C.red);                                                            // near side
+    v.box(SX + 1, 4, SZ + 1, SX + 19, 7, SZ + 2, C.red);                                                            // far side
+    v.box(SX + 17, 4, SZ + 2, SX + 19, 8, SZ + 6, C.red);                                                           // dash
+    v.box(SX + 1, 4, SZ + 2, SX + 2, 11, SZ + 6, C.red);                                                            // seat back, high
+    v.box(SX, 8, SZ + 7, SX + 20, 8, SZ + 8, C.gold); v.box(SX, 8, SZ + 1, SX + 20, 8, SZ + 2, C.gold);             // gold rim
+    v.box(SX + 1, 12, SZ + 2, SX + 2, 12, SZ + 6, C.gold);
+    v.box(SX + 18, 9, SZ + 3, SX + 19, 10, SZ + 5, C.gold);                                                         // swan neck at the dash
+    v.box(SX + 5, 4, SZ + 3, SX + 11, 5, SZ + 6, C.cream);                                                          // seat cushion
+    v.box(SX + 5, 6, SZ + 3, SX + 6, 7, SZ + 6, C.cream);
+    for (let y = 3; y <= 6; y++) v.box(SX + 8, y, SZ + 7, SX + 9, y, SZ + 7, C.gold);                               // a gold stripe on the near side
+    const sack = (x, z, h, w) => {
+      v.box(x, 4, z, x + w - 1, 4 + h - 1, z + w - 1, C.sack);
+      v.box(x + (w >> 1) - 1, 4 + h, z + (w >> 1) - 1, x + (w >> 1), 4 + h + 1, z + (w >> 1), C.sack);
+      v.box(x + (w >> 1) - 1, 4 + h - 1, z + w - 1, x + (w >> 1), 4 + h - 1, z + w - 1, C.red);                   // the tie
+    };
+    sack(SX - 1, SZ + 2, 8, 5); sack(SX + 11, SZ + 2, 6, 5);
+    gift(SX + 13, 4, SZ + 3, 4, 5, 4, C.giftGreen, C.gold); gift(SX + 6, 4, SZ + 5, 4, 3, 3, C.elfBlue, C.cream);
+    sack(SX + 2, SZ + 9, 6, 5);                                                                                       // one on the snow by it
+    gift(SX + 22, 0, SZ + 7, 5, 4, 4, C.red, C.gold);
+
+    /* three reindeer, each a different way (the village's shapes, standing still) */
+    const deer = (x, z, face, pose, nose) => {
+      const put = (x0, y0, z0, x1, y1, z1, c) => {
+        for (let a = x0; a <= x1; a++) for (let b = y0; b <= y1; b++) for (let d = z0; d <= z1; d++) v.set(x + face * (a - 3 + (face < 0 ? 1 : 0)), b, z + d - 1, c);
+      };
+      put(0, 3, 0, 5, 5, 1, C.deer); put(-1, 4, 0, 0, 5, 1, C.cream);
+      put(0, 0, 0, 1, 2, 1, C.deer); put(4, 0, 0, 5, 2, 1, C.deer);
+      put(2, 3, 0, 2, 5, 1, C.gold);                                       // harness strap
+      if (pose === 'up') { put(5, 6, 0, 6, 7, 1, C.deer); put(6, 8, 0, 8, 9, 1, C.deer2); put(6, 10, -1, 7, 10, 2, C.deer2); put(6, 11, -1, 7, 11, -1, C.deer2); put(6, 11, 2, 7, 11, 2, C.deer2); put(5, 6, 0, 6, 6, 1, C.gold); if (nose) put(9, 8, 0, 9, 8, 1, C.red); }
+      else { put(6, 1, 0, 7, 4, 1, C.deer); put(7, 0, 0, 8, 1, 1, C.deer2); put(7, 2, -1, 8, 2, 2, C.deer2); put(7, 3, -1, 8, 3, -1, C.deer2); put(7, 3, 2, 8, 3, 2, C.deer2); }
+    };
+    deer(40, -33, -1, 'up', true); deer(47, -28, -1, 'down'); deer(54, -35, -1, 'up');
+
+    /* the elves' places: stand-ins, about 8 x 12 px; hats bright */
+    const elf = (x, z, tunic, hat) => {                                     // 4 wide, 9 tall: about 8 x 16 px
+      v.box(x, 0, z, x, 0, z + 1, C.timber); v.box(x + 3, 0, z, x + 3, 0, z + 1, C.timber);        // boots
+      v.box(x, 1, z, x, 1, z + 1, tunic); v.box(x + 3, 1, z, x + 3, 1, z + 1, tunic);              // legs
+      v.box(x, 2, z, x + 3, 3, z + 1, tunic); v.box(x, 2, z, x + 3, 2, z, C.gold);                  // body, belt
+      v.box(x + 1, 4, z, x + 2, 5, z + 1, C.skin); v.set(x, 5, z, C.skin); v.set(x + 3, 5, z, C.skin); // head, pointed ears
+      v.box(x, 6, z, x + 3, 6, z + 1, hat); v.box(x + 1, 7, z, x + 2, 7, z + 1, hat);                // hat
+      v.box(x + 1, 8, z, x + 1, 9, z + 1, hat); v.box(x + 2, 9, z, x + 2, 9, z + 1, C.cream);        // tip and bobble
+    };
+    elf(-39, -23, C.elfGreen, C.red); elf(-6, -23, C.red, C.gold); elf(16, -23, C.elfBlue, C.red);
+
+    /* a small decorated tree at the right, with strings of lights */
+    {
+      const TX = 60, TZ = -9;
+      v.box(TX - 1, 0, TZ - 1, TX, 3, TZ, C.trunk);
+      for (let t = 0; t < 3; t++) {
+        const y0 = 3 + t * 4, r = 6 - t * 2;
+        for (let y = 0; y < 4; y++) {
+          const rr = Math.max(1, r - Math.floor(y * 0.9));
+          v.box(TX - rr, y0 + y, TZ - rr, TX + rr - 1, y0 + y, TZ + rr - 1, (x, yy, z) => (hash(x, z + yy, 3) < 0.35 ? C.pine : C.pine2));
+        }
+        if (t) for (let k = 0; k < 5; k++) { const a = hash(t, k, 4) * 6.28; v.set(Math.round(TX + Math.cos(a) * (r - 1)), y0 + 1, Math.round(TZ + Math.sin(a) * (r - 1)) + 1, [C.red, C.gold, C.elfBlue][k % 3]); }
+      }
+      v.box(TX - 1, 15, TZ - 1, TX, 18, TZ, C.gold); v.box(TX - 3, 16, TZ - 1, TX + 2, 17, TZ, C.gold);          // star
+      for (let k = 0; k < 8; k++) { const a = k * 0.8 + 0.3, r = 5 - (k >> 1) * 1.2, y = 4 + k * 1.3 | 0; light(at(TX + Math.cos(a) * r, y + 1, TZ + Math.sin(a) * r + 1.2, 1.4, 1.4, 1.4), 2 + 10 * k); }
+    }
+    // snow banked at the foot of the hall's front, leaving the door and windows clear
+    for (let x = MX0 - 1; x <= MX1 + 1; x += 3) if (!((x >= PX0 - 2 && x <= PX1 + 2)) && hash(x, 1, 12) < 0.5) v.box(x, 0, ZF, x + 2, 1, ZF + 1, C.snow);
+
+    /* lamps: posts in the mesh, bulb and ground glow instanced */
+    for (const [x, z] of [[-45, -26], [37, -25], [-41, 17]]) {
+      v.box(x, 0, z, x + 1, 13, z + 1, C.post); v.box(x - 1, 14, z - 1, x + 2, 14, z + 2, C.post); v.box(x - 1, 18, z - 1, x + 2, 18, z + 2, C.snow);
+      light(at(x + 1, 16, z + 1, 3, 3, 3), 1);
+      discs.push(at(x + 1, 0.4, z + 3, 24, 18, 1, -Math.PI / 2));
+    }
+
+    const mesh = v.mesh(chunkMat);
+    mesh.castShadow = false; mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false; mesh.matrix.copy(WS_FRAME);
+    g.add(mesh);
+    // the glow
+    const mk = (geo, mat, list) => { const m = instanced(geo, mat, list); m.instanceColor = null; g.add(m); return m; };
+    const lampM = new THREE.InstancedMesh(wsBox, windows.material, lights.length);
+    lights.forEach((m, i) => { lampM.setMatrixAt(i, m); lampM.setColorAt(i, DARK); });
+    lampM.frustumCulled = false; g.add(lampM);
+    const spillMesh = new THREE.InstancedMesh(windows.geometry, spills.material, spillL.length);
+    const poolMesh = new THREE.InstancedMesh(windows.geometry, pools.material, poolL.length);
+    spillL.forEach((m, i) => { spillMesh.setMatrixAt(i, m); spillMesh.setColorAt(i, DARK); });
+    poolL.forEach((m, i) => { poolMesh.setMatrixAt(i, m); poolMesh.setColorAt(i, DARK); });
+    spillMesh.frustumCulled = poolMesh.frustumCulled = false; g.add(spillMesh, poolMesh);
+    const discMesh = mk(windows.geometry, lampPoolMat, discs);
+    ws = { lampM, kinds, spillMesh, poolMesh, nSpill: spillL.length, nPool: poolL.length, smoke: smokeAt };
+    for (let k = 0; k < WS_PUFFS; k++) smokeAt.toArray(puffO, (nHouse + STEAM + k) * 3);
+    g.userData.ws = true;
+  }
   function buildChunk(i) {
     const g = new THREE.Group(), x0 = X0(i), x1 = x0 + CHUNK, parts = [];
     const s0 = sAt(x0), s1 = sAt(x1);
     for (let s = s0; s < s1; s += 3) parts.push(part(s + 1.5, 0, 0.2, 3.4, 0.4, 7, C.ballast));
     for (let s = Math.ceil((s0 - 2) / 4) * 4 + 2; s < s1; s += 4) parts.push(part(s, 0, 0.5, 2, 0.4, 6, C.timber));
-    if (TRIP_B >= x0 && TRIP_B < x1) { // the placeholder halt: same kit as the village's
-      const sB = sAt(TRIP_B);
-      parts.push(...strip(sB - 20, sB + 24, 6, 0.4, 0.8, 4.4, C.stone), ...strip(sB - 20, sB + 24, 4.1, 0.85, 0.15, 0.7, C.cream),
-        part(sB + 27, 7.8, 3, 6, 4.8, 0.8, C.timber2), part(sB + 24.6, 5, 2.8, 1.2, 4.4, 1.2, C.timber), part(sB + 29.4, 5, 2.8, 1.2, 4.4, 1.2, C.timber),
-        part(sB + 27, 6.4, 5.4, 8, 0.8, 4.4, C.roofBrown), part(sB + 27, 6.4, 6.1, 7, 0.6, 3.8, C.snow),
-        part(sB - 19, 7.4, 2.2, 1, 3.6, 0.8, C.post), part(sB - 13, 7.4, 2.2, 1, 3.6, 0.8, C.post),
-        part(sB - 16, 7.4, 4.4, 8, 2, 0.6, C.cream), part(sB - 16, 7.5, 4.4, 6, 0.8, 0.6, C.roofSlate));
-    }
+    if (TRIP_B >= x0 && TRIP_B < x1) buildWorkshop(g, parts); // Santa's workshop at the stop
     const track = new THREE.Mesh(mergeGeometries(parts), chunkMat);
     for (const p of parts) p.dispose();
     track.receiveShadow = true; track.castShadow = false;
@@ -971,6 +1203,7 @@ export function buildVillage(world) {
   }
   function dropChunk(i) {
     const g = chunks.get(i);
+    if (g.userData.ws) ws = null;
     g.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh) o.geometry.dispose(); }); // tree shapes are shared: kept
     travel.remove(g);
     chunks.delete(i);
@@ -996,7 +1229,7 @@ export function buildVillage(world) {
     return moved;
   }
   /* ---------- smoke and steam ---------- */
-  const PUFFS = 8, STEAM = 10, nHouse = chimneys.length * PUFFS, nPuffs = nHouse + STEAM;
+  const PUFFS = 8, STEAM = 10, nHouse = chimneys.length * PUFFS, nPuffs = nHouse + STEAM + WS_PUFFS;
   const puffO = new Float32Array(nPuffs * 3);
   for (let i = 0; i < nHouse; i++) chimneys[(i / PUFFS) | 0].toArray(puffO, i * 3);
   const smokeGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -1012,8 +1245,8 @@ export function buildVillage(world) {
   const smoke = new THREE.InstancedMesh(smokeGeo, smokeMat, nPuffs);
   smoke.frustumCulled = false;
   travel.add(smoke); // house smoke origins are in village coordinates (+ the village's offset), steam in root coordinates
-  const puffLife = i => (i < nHouse ? 6 : 2.5);
-  const puffAge = Float32Array.from({ length: nPuffs }, (_, i) => (i < nHouse ? (i % PUFFS) / PUFFS : (i - nHouse) / STEAM) * puffLife(i));
+  const puffLife = i => (i < nHouse ? 6 : i < nHouse + STEAM ? 2.5 : 5);
+  const puffAge = Float32Array.from({ length: nPuffs }, (_, i) => (i < nHouse ? (i % PUFFS) / PUFFS : i < nHouse + STEAM ? (i - nHouse) / STEAM : (i - nHouse - STEAM) / WS_PUFFS) * puffLife(i));
 
   let lampOn = 0, elapsed = 0;
   const col = new THREE.Color();
@@ -1105,6 +1338,21 @@ export function buildVillage(world) {
       glows.instanceColor.needsUpdate = true;
       glassMat.color.copy(DARK).lerp(WARM, lampOn);
 
+      if (ws) { // the workshop's lights are on all day, brighter at dusk
+        const { lampM, kinds, spillMesh, poolMesh } = ws, day = 0.72 + 0.28 * lampOn;
+        for (let i = 0; i < kinds.length; i++) {
+          const k = kinds[i];
+          if (k === 0) col.copy(DARK).lerp(WARM, day);
+          else if (k === 1) col.copy(GLASS).lerp(LAMP, lampOn);
+          else if (k === 3) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn);
+          else col.copy(DARK).lerp(FAIRY[(k / 10 | 0) % FAIRY.length], Math.max(0.35, lampOn * (0.75 + 0.25 * Math.sin(elapsed * 1.7 + k * 0.37))));
+          lampM.setColorAt(i, col);
+        }
+        lampM.instanceColor.needsUpdate = true;
+        for (let i = 0; i < ws.nSpill; i++) spillMesh.setColorAt(i, col.setScalar(0.6 * lampOn));
+        for (let i = 0; i < ws.nPool; i++) poolMesh.setColorAt(i, col.setScalar(0.8 * lampOn));
+        spillMesh.instanceColor.needsUpdate = poolMesh.instanceColor.needsUpdate = true;
+      }
       runTrain(dt);
       this.panning = runTrip(dt);
       runDeer(dt);
@@ -1113,14 +1361,14 @@ export function buildVillage(world) {
       for (let i = 0; i < nPuffs; i++) {
         const life = puffLife(i);
         let a = puffAge[i] + dt;
-        if (a >= life) { a -= life; if (i >= nHouse) locoChimney.toArray(puffO, i * 3); }
+        if (a >= life) { a -= life; if (i >= nHouse && i < nHouse + STEAM) locoChimney.toArray(puffO, i * 3); }
         puffAge[i] = a;
-        const k = a / life, rise = i < nHouse ? a * 2.1 : a * 3;
+        const k = a / life, rise = i < nHouse ? a * 2.1 : i < nHouse + STEAM ? a * 3 : a * 2.4;
         const ox = i < nHouse ? village.position.x : 0, oz = i < nHouse ? village.position.z : 0;
         M.compose(V.set(puffO[i * 3] + ox + a * 0.9 + Math.sin(a * 2) * 0.4, puffO[i * 3 + 1] + rise, puffO[i * 3 + 2] + oz - a * 0.4),
-          Q.identity(), S.setScalar(2 + a * (i < nHouse ? 0.5 : 1)));
+          Q.identity(), S.setScalar(2 + a * (i < nHouse ? 0.5 : i < nHouse + STEAM ? 1 : 0.7)));
         smoke.setMatrixAt(i, M);
-        puffAlpha.array[i] = i >= nHouse && !trainVisible ? 0 : Math.min(1, k * 12) * (1 - k) * 0.8;
+        puffAlpha.array[i] = (i >= nHouse && i < nHouse + STEAM && !trainVisible) || (i >= nHouse + STEAM && !ws) ? 0 : Math.min(1, k * 12) * (1 - k) * 0.8;
       }
       smoke.instanceMatrix.needsUpdate = true;
       puffAlpha.needsUpdate = true;
