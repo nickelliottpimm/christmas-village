@@ -936,240 +936,260 @@ export function buildVillage(world) {
     return out;
   }
   /* ---------- Santa's workshop: the trip's one scene, at the stop (screen x WS_X) ----------
-     Built in the chunk that holds TRIP_B. One voxel mesh in the line's own frame (x along the line = screen right,
-     z toward the camera, 2 z units = 1 screen unit of height), so every face is flat to the screen. Its glow is
-     instanced boxes and planes that reuse the village's materials; no real lights. */
+     Built in the chunk that holds TRIP_B, in the village's own isometric frame: everything is aligned to the world
+     axes like the village houses (+x faces screen right-down, +z faces screen left-down), so two walls and the roof
+     show. One voxel mesh (the track chunks' compiled material, casting shadows), ground cells for the trodden snow
+     and pond in the chunk's flat mesh, and instanced glow reusing the village's materials; no real lights.
+     Local coordinates are world units from the ground point under screen (WS_X, 0). */
   const WS_X = TRIP_B + 17, WS_Y = tripSy(TRIP_B), WS_PUFFS = 10;
   const wsBox = new THREE.BoxGeometry(1, 1, 1);
   let ws = null; // the live workshop: its lights, to be driven by update()
-  const FZ = -8; // the frame sits 8 z units (4 screen units) above the line, so the train doesn't cover the hall's foot
-  const WS_FRAME = (() => {
-    const [ox, oz] = Gf(WS_X, WS_Y), q = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI / 4);
-    return new THREE.Matrix4().compose(new THREE.Vector3(ox, 0, oz).add(new THREE.Vector3(0, 0, FZ).applyQuaternion(q)), q, new THREE.Vector3(1, 1, 1));
-  })();
-  const wsPos = (x, y, z) => new THREE.Vector3(x, y, z).applyMatrix4(WS_FRAME);
+  const [WS_OX, WS_OZ] = Gf(WS_X, 0).map(Math.round);
+  const WL = (dx, dy) => [Math.round(0.7071 * dx - 1.4142 * dy), Math.round(-0.7071 * dx - 1.4142 * dy)]; // screen offset (right, up) -> local x, z
+  const wsScreen = (x, z) => [(x - z) * SXK, -(x + z) * K];                                                 // local ground point -> screen offset
   function buildWorkshop(g, parts) {
-    const v = new Vox();
-    const at = (x, y, z, sx = 1, sy = 1, sz = 1, rx = 0) => new THREE.Matrix4().multiplyMatrices(WS_FRAME,
-      new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, 0)), new THREE.Vector3(sx, sy, sz)));
-    const lights = [], kinds = [], spillL = [], poolL = [], discs = [];
+    const v = new Vox(), wg = new THREE.Group();
+    wg.position.set(WS_OX, 0, WS_OZ);
+    const lm = (x, y, z, sx = 1, sy = 1, sz = 1, ry = 0, rx = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, 0, 'YXZ')), new THREE.Vector3(sx, sy, sz));
+    const lights = [], kinds = [], spillL = [], spillK = [], poolL = [], discs = [];
     const light = (m, kind) => { lights.push(m); kinds.push(kind); };
+    const spill = (m, k = 1) => { spillL.push(m); spillK.push(k); };
     const stone = (x, y, z) => ((x * 7 + z * 3 + y) & 3) === 0 ? C.stone2 : C.stone;
-    const TROD = 0x9fb0cf, TROD2 = 0x95a6c6; // trodden snow: a shade under the snow
-    let slabN = 0;
-    const slab = (x, z, w, d, col, y, h) => { if (h === undefined) { h = 0.3 + 0.03 * slabN++; y = h / 2; } parts.push(part(S0 + x, z + FZ, y, w, h, d, col)); }; // flat ground cover, each a hair higher than the last: no coplanar tops
     const S0 = sAt(WS_X);
 
-    /* the main hall: the front wall and the roof are what the camera sees, but all four walls are built */
-    const WH = 22, MX0 = -57, MX1 = 0, MZ0 = -58, MZ1 = -35, ZF = MZ1 + 1;   // ZF: the front face
-    const logs = (x, y) => ((y >> 1) & 1 ? C.timber : C.timber2);
-    v.box(MX0, 0, MZ0, MX1, 1, MZ1, (x, y, z) => stone(x, y, z));
-    for (let y = 2; y < WH; y++) for (let x = MX0; x <= MX1; x++) for (let z = MZ0; z <= MZ1; z++) {
-      const edge = x < MX0 + 2 || x > MX1 - 2 || z < MZ0 + 2 || z > MZ1 - 2;
-      if (!edge) continue;
-      const post = x < MX0 + 2 || x > MX1 - 2;
-      v.set(x, y, z, post ? C.timber : logs(x, y));
+    /* ground cover: 2 x 2 cells in the flat mesh, irregular like the village road */
+    const taken = new Set(), TROD = C.path, TROD2 = C.path2;
+    const cell = (x, z, col, h = 0.3) => parts.push(colorBox(2, h, 2, col, new THREE.Matrix4().makeTranslation(WS_OX + x + 1, h / 2, WS_OZ + z + 1)));
+    const trodden = (pts, wid) => {
+      for (let s = 0; s < pts.length - 1; s++) {
+        const [ax, az] = pts[s], [bx, bz] = pts[s + 1], len = Math.hypot(bx - ax, bz - az);
+        for (let t = 0; t <= len; t++) {
+          const px = ax + (bx - ax) * t / len, pz = az + (bz - az) * t / len, R = wid * 0.7 + 2;
+          for (let cx = Math.floor((px - R) / 2) * 2; cx <= px + R; cx += 2) for (let cz = Math.floor((pz - R) / 2) * 2; cz <= pz + R; cz += 2) {
+            const k = cx + ',' + cz;
+            if (taken.has(k) || Math.hypot(cx + 1 - px, cz + 1 - pz) > wid * 0.5 * (0.55 + 0.8 * hash(cx, cz, 31))) continue;
+            taken.add(k); cell(cx, cz, hash(cx, cz, 32) < 0.35 ? TROD2 : TROD);
+          }
+        }
+      }
+    };
+
+    /* the hall: a log cabin, long axis along z; its long wall (+x) faces right-down, its gable end (+z) left-down */
+    const WH = 14, HX0 = -37, HX1 = -12, HZ0 = -7, HZ1 = 38;
+    const logs = y => ((y >> 1) & 1 ? C.timber : C.timber2);
+    v.box(HX0, 0, HZ0, HX1, 1, HZ1, stone);
+    for (let y = 2; y < WH; y++) for (let x = HX0; x <= HX1; x++) for (let z = HZ0; z <= HZ1; z++) {
+      const px = x < HX0 + 2 || x > HX1 - 2, pz = z < HZ0 + 2 || z > HZ1 - 2;
+      if (px || pz) v.set(x, y, z, px && pz ? C.timber : logs(y));
     }
-    // roof: steep, solid, red with snow lying in patches; the end walls rise to it
-    const rows = z => Math.min(z - (MZ0 - 1), (MZ1 + 2) - z);               // 0 at the eaves
-    const rise = z => Math.floor(rows(z) * 1.3);
-    for (let z = MZ0 - 1; z <= MZ1 + 2; z++) for (let x = MX0 - 1; x <= MX1 + 1; x++) {
-      const base = WH + rise(z), end = x === MX0 - 1 || x === MX1 + 1, eave = rows(z) === 0;
-      for (let y = WH; y <= base; y++) v.set(x, y, z, end && y < base - 1 ? C.timber : C.red);
-      const snowy = !eave && !end && hash(x >> 1, z, 5) < 0.1 + 0.8 * Math.pow(rows(z) / 13, 1.6) + 0.25 * (hash(x >> 3, z >> 1, 8) - 0.5);
+    // roof: ridge along z, steep, red with snow thicker toward the crest; the end walls rise to it
+    const RX0 = HX0 - 1, RX1 = HX1 + 1, RZ0 = HZ0 - 1, RZ1 = HZ1 + 1;
+    const dist = x => Math.min(x - RX0, RX1 - x), rise = x => Math.floor(dist(x) * 1.0);
+    for (let x = RX0; x <= RX1; x++) for (let z = RZ0; z <= RZ1; z++) {
+      const base = WH + rise(x), end = z === RZ0 || z === RZ1, eave = dist(x) === 0;
+      for (let y = WH; y <= base; y++) v.set(x, y, z, end && y < base - 1 ? C.timber2 : C.red);
+      const snowy = !eave && !end && hash(x, z >> 1, 5) < 0.1 + 0.8 * Math.pow(dist(x) / 13, 1.6) + 0.25 * (hash(x >> 1, z >> 3, 8) - 0.5);
       v.set(x, base + 1, z, end || eave ? C.red : snowy ? (hash(x, z, 6) < 0.2 ? C.snow2 : C.snow) : C.red);
-      if (!end && !eave && rows(z) > 6 && hash(x >> 1, z, 7) < 0.5) v.set(x, base, z, C.snow);
+      if (!end && !eave && dist(x) > 5 && hash(x, z >> 1, 7) < 0.5) v.set(x, base, z, C.snow);
     }
-    // an opening through the 2-thick front wall: trim round it, a cross of bars, a lit pane behind
-    const opening = (x0, x1, y0, y1, zf, bars, kind) => {
+    // openings through a 2-thick wall: trim, a cross of bars, a lit pane behind. X: in a +x wall at xf; Z: in a +z wall at zf
+    const opX = (z0, z1, y0, y1, xf, bars) => {
+      for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) { v.del(xf, y, z); v.del(xf - 1, y, z); }
+      for (let z = z0 - 1; z <= z1 + 1; z++) for (const x of [xf, xf - 1]) { v.set(x, y0 - 1, z, C.cream); v.set(x, y1 + 1, z, C.cream); }
+      for (let y = y0; y <= y1; y++) for (const z of [z0 - 1, z1 + 1]) { v.set(xf, y, z, C.cream); v.set(xf - 1, y, z, C.cream); }
+      if (bars) { const mz = (z0 + z1) >> 1, my = (y0 + y1) >> 1; for (let y = y0; y <= y1; y++) v.set(xf, y, mz, C.timber); for (let z = z0; z <= z1; z++) v.set(xf, my, z, C.timber); }
+      light(lm(xf - 0.7, (y0 + y1 + 1) / 2, (z0 + z1 + 1) / 2, 0.3, y1 - y0 + 1, z1 - z0 + 1), 0);
+      const w = z1 - z0 + 1, zc = (z0 + z1 + 1) / 2;
+      spill(lm(xf + 1.1, (y0 - 1) / 2 + 1, zc, w + 4, y0 + 1, 1, Math.PI / 2));
+      poolL.push(lm(xf + 4.5, 0.35, zc, 10, w + 6, 1, 0, -Math.PI / 2));
+    };
+    const opZ = (x0, x1, y0, y1, zf, bars) => {
       for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { v.del(x, y, zf); v.del(x, y, zf - 1); }
-      for (let x = x0 - 1; x <= x1 + 1; x++) { v.set(x, y0 - 1, zf, C.cream); v.set(x, y0 - 1, zf - 1, C.cream); v.set(x, y1 + 1, zf, C.cream); v.set(x, y1 + 1, zf - 1, C.cream); }
+      for (let x = x0 - 1; x <= x1 + 1; x++) for (const z of [zf, zf - 1]) { v.set(x, y0 - 1, z, C.cream); v.set(x, y1 + 1, z, C.cream); }
       for (let y = y0; y <= y1; y++) for (const x of [x0 - 1, x1 + 1]) { v.set(x, y, zf, C.cream); v.set(x, y, zf - 1, C.cream); }
-      if (bars) {
-        const mx = (x0 + x1) >> 1, my = (y0 + y1) >> 1;
-        for (let y = y0; y <= y1; y++) v.set(mx, y, zf, C.timber);
-        for (let x = x0; x <= x1; x++) v.set(x, my, zf, C.timber);
-      }
-      const w = x1 - x0 + 1, h = y1 - y0 + 1, xc = (x0 + x1 + 1) / 2, yc = (y0 + y1 + 1) / 2;
-      light(at(xc, yc, zf - 0.7, w, h, 0.3), kind);
-    };
-    const wallGlow = (x0, x1, y0, zf) => {
+      if (bars) { const mx = (x0 + x1) >> 1, my = (y0 + y1) >> 1; for (let y = y0; y <= y1; y++) v.set(mx, y, zf, C.timber); for (let x = x0; x <= x1; x++) v.set(x, my, zf, C.timber); }
+      light(lm((x0 + x1 + 1) / 2, (y0 + y1 + 1) / 2, zf - 0.7, x1 - x0 + 1, y1 - y0 + 1, 0.3), 0);
       const w = x1 - x0 + 1, xc = (x0 + x1 + 1) / 2;
-      spillL.push(at(xc, (y0 - 1) / 2 + 1, zf + 1.1, w + 4, y0 + 1));
-      poolL.push(at(xc, 0.35, zf + 4.5, w + 6, 10, 1, -Math.PI / 2));
+      spill(lm(xc, (y0 - 1) / 2 + 1, zf + 1.1, w + 4, y0 + 1));
+      poolL.push(lm(xc, 0.35, zf + 4.5, w + 6, 10, 1, 0, -Math.PI / 2));
     };
-    opening(MX0 + 3, MX0 + 10, 9, 17, MZ1, true, 0);  wallGlow(MX0 + 3, MX0 + 10, 9, ZF);
-    opening(MX1 - 10, MX1 - 3, 9, 17, MZ1, true, 0);  wallGlow(MX1 - 10, MX1 - 3, 9, ZF);
+    opX(-3, 2, 6, 12, HX1, true); opX(28, 33, 6, 12, HX1, true);               // the long wall, either side of the porch
+    opZ(-34, -30, 6, 12, HZ1, true); opZ(-20, -16, 6, 12, HZ1, true);           // the gable end
+    {   // a lit round-ish window in the gable, framed in cream
+      const xm = -24, y0 = WH + 2, y1 = WH + 6, zf = RZ1 + 1;
+      v.box(xm - 3, y0 - 1, zf, xm + 2, y0 - 1, zf, C.cream); v.box(xm - 3, y1 + 1, zf, xm + 2, y1 + 1, zf, C.cream);
+      v.box(xm - 3, y0, zf, xm - 3, y1, zf, C.cream); v.box(xm + 2, y0, zf, xm + 2, y1, zf, C.cream);
+      v.box(xm, y0, zf, xm - 1, y1, zf, C.timber); v.box(xm - 2, (y0 + y1) >> 1, zf, xm + 1, (y0 + y1) >> 1, zf, C.timber);
+      light(lm(xm - 0.5, (y0 + y1 + 1) / 2, zf + 0.1, 4, y1 - y0 + 1, 0.2), 0);
+    }
 
-    /* the porch: a gable across the middle of the front, the great door under it */
-    const CX = -28, PX0 = CX - 11, PX1 = CX + 10, PZ1 = -28, PZF = PZ1 + 1;     // porch x -39..-18, front face at z -27
-    for (let y = 2; y < WH; y++) for (let x = PX0; x <= PX1; x++) for (let z = MZ1 + 1; z <= PZ1; z++) {
-      const edge = x < PX0 + 2 || x > PX1 - 2 || z > PZ1 - 2;
-      if (edge) v.set(x, y, z, x < PX0 + 2 || x > PX1 - 2 ? C.timber : logs(x, y));
+    /* the porch: a cross-gable on the long wall, the great door under it */
+    const PZ = 16, PW = 9, PX1 = HX1 + 6;
+    for (let y = 2; y < WH; y++) for (let x = HX1 + 1; x <= PX1; x++) for (let z = PZ - PW; z < PZ + PW; z++) {
+      const front = x >= PX1 - 1, side = z < PZ - PW + 2 || z >= PZ + PW - 2;
+      if (front || side) v.set(x, y, z, front && side ? C.timber : logs(y));
     }
-    v.box(PX0, 0, MZ1 + 1, PX1, 1, PZ1, (x, y, z) => stone(x, y, z));
-    const GH = 13;                                                             // gable height above the eaves
-    for (let k = 0; k <= GH; k++) {
-      const half = Math.round(11 - k * 0.84), y = WH + k;
-      if (half < 1) break;
-      for (let x = CX - half; x <= CX + half - 1; x++) {
-        const rim = x < CX - half + 2 || x >= CX + half - 2 || k === GH || Math.round(11 - (k + 1) * 0.84) < 1;
-        for (let z = PZ1 - 1; z <= PZ1; z++) v.set(x, y, z, rim ? C.red : C.timber2);
-      }
-      for (const x of [CX - half, CX - half + 1, CX + half - 2, CX + half - 1]) // the slopes, running back to the main roof
-        for (let z = MZ1 + 1; z <= PZ1 - 2; z++) v.set(x, y, z, C.red);
-      v.set(CX - half, y + 1, PZ1, C.snow); v.set(CX - half + 1, y + 1, PZ1, C.snow);
-      v.set(CX + half - 1, y + 1, PZ1, C.snow); v.set(CX + half - 2, y + 1, PZ1, C.snow);
+    v.box(HX1 + 1, 0, PZ - PW, PX1, 1, PZ + PW - 1, stone);
+    for (let x = HX1 + 1; x <= PX1; x++) for (let z = PZ - PW; z < PZ + PW; z++) {
+      const top = WH + Math.floor((PW - Math.abs(z + 0.5 - PZ)) * 1.1), front = x >= PX1 - 1;
+      for (let y = WH; y <= top; y++) v.set(x, y, z, front && y < top - 1 ? C.timber2 : C.red);
+      if (!front && hash(x, z, 15) < 0.7) v.set(x, top + 1, z, C.snow); else v.set(x, top + 1, z, C.red);
     }
-    for (const sx of [-1, 1]) for (let k = 1; k <= GH - 2; k += 2) {  // snow along the slopes
-      const half = Math.round(11 - k * 0.84);
-      for (let z = MZ1 + 1; z <= PZ1 - 2; z++) v.set(sx < 0 ? CX - half : CX + half - 1, WH + k + 1, z, C.snow);
+    const DZ0 = PZ - 4, DZ1 = PZ + 3, DY1 = 12;                                    // the door: 8 wide, 11 high
+    for (let z = DZ0; z <= DZ1; z++) for (let y = 2; y <= DY1; y++) { v.del(PX1, y, z); v.del(PX1 - 1, y, z); }
+    for (let y = 2; y <= DY1 + 1; y++) for (const z of [DZ0 - 1, DZ1 + 1]) { v.set(PX1, y, z, C.gold); v.set(PX1 - 1, y, z, C.gold); }
+    for (let z = DZ0 - 1; z <= DZ1 + 1; z++) { v.set(PX1, DY1 + 1, z, C.gold); v.set(PX1 - 1, DY1 + 1, z, C.gold); }
+    for (const [z0, z1] of [[DZ0 - 4, DZ0 - 3], [DZ1 + 3, DZ1 + 4]]) v.box(PX1 + 1, 2, z0, PX1 + 5, DY1, z1, C.door); // leaves swung out
+    v.box(PX1 + 1, 0, DZ0 - 2, PX1 + 3, 0, DZ1 + 2, C.stone2); v.box(PX1 + 1, 1, DZ0 - 1, PX1 + 1, 1, DZ1 + 1, C.stone2); // steps
+    light(lm(PX1 - 0.7, (2 + DY1 + 1) / 2, PZ, 0.3, DY1 - 1, 8), 3);
+    poolL.push(lm(PX1 + 8, 0.35, PZ, 14, 20, 1, 0, -Math.PI / 2));
+    // sign board over the door, and a gold star on the gable
+    v.box(PX1 + 1, WH + 1, PZ - 5, PX1 + 1, WH + 3, PZ + 4, C.cream);
+    v.box(PX1 + 1, WH + 1, PZ - 5, PX1 + 1, WH + 1, PZ + 4, C.gold); v.box(PX1 + 1, WH + 3, PZ - 5, PX1 + 1, WH + 3, PZ + 4, C.gold);
+    for (let z = PZ - 4; z <= PZ + 3; z += 2) v.set(PX1 + 1, WH + 2, z, C.red);
+    v.box(PX1 - 1, WH + 9, PZ - 1, PX1, WH + 13, PZ, C.gold); v.box(PX1 - 1, WH + 11, PZ - 3, PX1, WH + 12, PZ + 2, C.gold);
+    // chimney on the long slope, with its smoke
+    const CHX = -22, CHZ = 2;
+    v.box(CHX, WH + 2, CHZ, CHX + 3, WH + 15, CHZ + 3, (x, y) => hash(x, y, 9) < 0.3 ? C.stone2 : C.brick);
+    v.box(CHX - 1, WH + 16, CHZ - 1, CHX + 4, WH + 16, CHZ + 4, C.snow);
+    const smokeAt = new THREE.Vector3(CHX + 1.5 + WS_OX, WH + 18, CHZ + 1.5 + WS_OZ);
+    // warm light along the roof's long edge at night: a strip lying on the slope, bright at the eave
+    {
+      const n = new THREE.Vector3(Math.SQRT1_2, Math.SQRT1_2, 0), up = new THREE.Vector3(-Math.SQRT1_2, Math.SQRT1_2, 0);
+      const yAx = up.clone().negate(), xAx = new THREE.Vector3().crossVectors(yAx, n);
+      const m = new THREE.Matrix4().makeBasis(xAx, yAx, n).scale(new THREE.Vector3(HZ1 - HZ0 + 4, 7, 1));
+      m.setPosition(RX1 - 2.6, WH + 2.9, (HZ0 + HZ1) / 2 + 0.5);
+      spill(m, 0.95);
     }
-    // the great door: wide open, warm inside; gold frame, two leaves swung out
-    const DX0 = CX - 4, DX1 = CX + 3, DY1 = 15;
-    for (let x = DX0; x <= DX1; x++) for (let y = 2; y <= DY1; y++) { v.del(x, y, PZ1); v.del(x, y, PZ1 - 1); }
-    for (let y = 2; y <= DY1 + 1; y++) for (const x of [DX0 - 1, DX1 + 1]) { v.set(x, y, PZ1, C.gold); v.set(x, y, PZ1 - 1, C.gold); }
-    for (let x = DX0 - 1; x <= DX1 + 1; x++) { v.set(x, DY1 + 1, PZ1, C.gold); v.set(x, DY1 + 1, PZ1 - 1, C.gold); }
-    for (const [x0, x1] of [[DX0 - 4, DX0 - 3], [DX1 + 3, DX1 + 4]]) v.box(x0, 2, PZ1 + 1, x1, DY1, PZ1 + 6, C.door); // leaves
-    v.box(DX0 - 2, 0, PZ1 + 1, DX1 + 2, 1, PZ1 + 3, C.stone2);              // step
-    light(at(CX, (2 + DY1 + 1) / 2 + 0.2, PZ1 - 1.2, 8, DY1 - 1, 0.3), 3);
-    poolL.push(at(CX, 0.35, PZF + 9, 18, 16, 1, -Math.PI / 2));
-    // windows beside the door
-    opening(PX0 + 3, PX0 + 7, 9, 15, PZ1, true, 0); wallGlow(PX0 + 3, PX0 + 7, 9, PZF);
-    opening(PX1 - 7, PX1 - 3, 9, 15, PZ1, true, 0); wallGlow(PX1 - 7, PX1 - 3, 9, PZF);
-    // round-ish window high in the gable, and the sign: a board hung under it
-    opening(CX - 2, CX + 1, WH + 2, WH + 6, PZ1, true, 0);
-    v.box(CX - 7, WH - 3, PZF, CX + 6, WH - 1, PZF, C.cream);                // sign board over the door
-    v.box(CX - 7, WH - 3, PZF, CX + 6, WH - 3, PZF, C.gold); v.box(CX - 7, WH - 1, PZF, CX + 6, WH - 1, PZF, C.gold);
-    for (let x = CX - 5; x <= CX + 4; x += 2) v.set(x, WH - 2, PZF, C.red);   // its lettering, as a row of dashes
-    v.box(CX - 1, WH + 12, PZ1 - 1, CX, WH + 17, PZ1, C.gold);        // a gold star on the apex
-    v.box(CX - 3, WH + 14, PZ1 - 1, CX + 2, WH + 15, PZ1, C.gold);
-    // chimney, through the back slope
-    const CHX0 = MX0 + 9, CHZ0 = MZ0 + 10;
-    v.box(CHX0, WH + 4, CHZ0, CHX0 + 4, WH + 24, CHZ0 + 3, (x, y) => hash(x, y, 9) < 0.3 ? C.stone2 : C.brick);
-    v.box(CHX0 - 1, WH + 25, CHZ0 - 1, CHX0 + 5, WH + 25, CHZ0 + 4, C.snow);
-    const smokeAt = wsPos(CHX0 + 2, WH + 27, CHZ0 + 1.5);
 
-    /* the yard */
-    // trodden paths and the plank crossing (flat; snow-blue, a shade darker than the snow)
-    slab(CX, -25, 12, 12, TROD);                  // door to the cross path
-    slab(-12, -21, 76, 8, TROD);                  // along the front of the hall
-    slab(19, -27, 8, 8, TROD2);                   // up to the sleigh
-    slab(33, -8, 6, 30, TROD);                    // down to the crossing
-    slab(33, 8, 7, 12, C.timber2, 0.95, 0.4);       // planks over the line
-    slab(21, 16, 30, 6, TROD);                    // along the platform's end
-    // platform on the near side, as the village's, without the shelter
-    parts.push(...strip(S0 - 37, S0 + 8, 6, 0.4, 0.8, 4.4, C.stone), ...strip(S0 - 37, S0 + 8, 4.1, 0.85, 0.15, 0.7, C.cream));
+    /* paths: from the door past the sleigh, and along to the plank crossing and the platform's end */
+    trodden([[-4, 16], [2, 10], [6, 0], [5, -9], [4, -14]], 8);
+    trodden([[-4, 16], [20, 14], [40, 10], [54, 8]], 7);
+    trodden([[54, 8], [52, 18], [41, 30]], 6);
+    parts.push(part(S0 + 33, 0, 0.95, 7, 0.4, 12, C.timber2));                         // planks over the line
+    parts.push(...strip(S0 - 37, S0 + 8, 6, 0.4, 0.8, 4.4, C.stone), ...strip(S0 - 37, S0 + 8, 4.1, 0.85, 0.15, 0.7, C.cream)); // the platform
 
     const gift = (x, y, z, w, h, d, col, rib) => {
       v.box(x, y, z, x + w - 1, y + h - 1, z + d - 1, col);
-      v.box(x + (w >> 1), y + h - 1, z, x + (w >> 1), y + h - 1, z + d - 1, rib);              // ribbon over the top
-      v.box(x + (w >> 1), y, z + d - 1, x + (w >> 1), y + h - 1, z + d - 1, rib);              // and down the front
-      v.box(x, y + h - 1, z + (d >> 1), x + w - 1, y + h - 1, z + (d >> 1), rib);
+      v.box(x + w - 1, y, z + (d >> 1), x + w - 1, y + h - 1, z + (d >> 1), rib);   // down the +x face
+      v.box(x + (w >> 1), y, z + d - 1, x + (w >> 1), y + h - 1, z + d - 1, rib);   // down the +z face
+      v.box(x, y + h - 1, z + (d >> 1), x + w - 1, y + h - 1, z + (d >> 1), rib);   // over the top, both ways
+      v.box(x + (w >> 1), y + h - 1, z, x + (w >> 1), y + h - 1, z + d - 1, rib);
     };
-    // stacks by the hall's front, a pile at the platform's end
-    gift(-53, 0, -32, 6, 5, 5, C.red, C.gold); gift(-51, 5, -32, 5, 4, 4, C.giftGreen, C.cream); gift(-46, 0, -31, 4, 4, 4, C.elfBlue, C.gold);
-    gift(-15, 0, -32, 5, 4, 4, C.gold, C.red); gift(-11, 0, -31, 5, 5, 5, C.giftGreen, C.gold); gift(-14, 4, -32, 4, 4, 4, C.red, C.cream);
-    gift(11, 0, 15, 5, 4, 4, C.red, C.gold); gift(16, 0, 15, 4, 4, 4, C.elfBlue, C.cream); gift(13, 4, 15, 4, 3, 3, C.gold, C.red);
-    // the striped pole
-    for (let y = 0; y < 24; y++) v.box(-61, y, -29, -60, y, -28, ((y >> 1) & 1) ? C.cream : C.red);
-    v.box(-62, 24, -30, -59, 26, -27, C.gold);
+    gift(-6, 0, 29, 5, 4, 5, C.red, C.gold); gift(-1, 0, 31, 4, 4, 4, C.elfBlue, C.cream); gift(-5, 4, 30, 4, 3, 4, C.giftGreen, C.gold); // one group by the porch
 
-    /* the sleigh: red and gold, runners curling up at the front, facing the deer; sacks and parcels aboard */
-    const SX = 8, SZ = -36;
-    v.box(SX, 0, SZ + 1, SX + 21, 1, SZ + 2, C.gold); v.box(SX, 0, SZ + 7, SX + 21, 1, SZ + 8, C.gold);          // runners
-    v.box(SX + 20, 2, SZ + 1, SX + 22, 3, SZ + 2, C.gold); v.box(SX + 20, 2, SZ + 7, SX + 22, 3, SZ + 8, C.gold);
-    v.box(SX + 22, 4, SZ + 1, SX + 23, 5, SZ + 2, C.gold); v.box(SX + 22, 4, SZ + 7, SX + 23, 5, SZ + 8, C.gold);
-    for (const x of [SX + 3, SX + 13]) { v.box(x, 2, SZ + 1, x + 1, 2, SZ + 2, C.iron); v.box(x, 2, SZ + 7, x + 1, 2, SZ + 8, C.iron); } // struts
-    v.box(SX + 1, 3, SZ + 1, SX + 19, 3, SZ + 8, C.carriage);                                                       // floor
-    v.box(SX + 1, 4, SZ + 7, SX + 19, 7, SZ + 8, C.red);                                                            // near side
-    v.box(SX + 1, 4, SZ + 1, SX + 19, 7, SZ + 2, C.red);                                                            // far side
-    v.box(SX + 17, 4, SZ + 2, SX + 19, 8, SZ + 6, C.red);                                                           // dash
-    v.box(SX + 1, 4, SZ + 2, SX + 2, 11, SZ + 6, C.red);                                                            // seat back, high
-    v.box(SX, 8, SZ + 7, SX + 20, 8, SZ + 8, C.gold); v.box(SX, 8, SZ + 1, SX + 20, 8, SZ + 2, C.gold);             // gold rim
-    v.box(SX + 1, 12, SZ + 2, SX + 2, 12, SZ + 6, C.gold);
-    v.box(SX + 18, 9, SZ + 3, SX + 19, 10, SZ + 5, C.gold);                                                         // swan neck at the dash
-    v.box(SX + 5, 4, SZ + 3, SX + 11, 5, SZ + 6, C.cream);                                                          // seat cushion
-    v.box(SX + 5, 6, SZ + 3, SX + 6, 7, SZ + 6, C.cream);
-    for (let y = 3; y <= 6; y++) v.box(SX + 8, y, SZ + 7, SX + 9, y, SZ + 7, C.gold);                               // a gold stripe on the near side
-    const sack = (x, z, h, w) => {
-      v.box(x, 4, z, x + w - 1, 4 + h - 1, z + w - 1, C.sack);
-      v.box(x + (w >> 1) - 1, 4 + h, z + (w >> 1) - 1, x + (w >> 1), 4 + h + 1, z + (w >> 1), C.sack);
-      v.box(x + (w >> 1) - 1, 4 + h - 1, z + w - 1, x + (w >> 1), 4 + h - 1, z + w - 1, C.red);                   // the tie
-    };
-    sack(SX - 1, SZ + 2, 8, 5); sack(SX + 11, SZ + 2, 6, 5);
-    gift(SX + 13, 4, SZ + 3, 4, 5, 4, C.giftGreen, C.gold); gift(SX + 6, 4, SZ + 5, 4, 3, 3, C.elfBlue, C.cream);
-    sack(SX + 2, SZ + 9, 6, 5);                                                                                       // one on the snow by it
-    gift(SX + 22, 0, SZ + 7, 5, 4, 4, C.red, C.gold);
+    /* the sleigh: long axis along z, facing -z (up-right on screen). Curled-up runners, a gap under the body, a high
+       curved back, a low front, a full sack. l runs from the back (0) to the front (24); xo across (0..7). */
+    const SXL = -3, SZ0 = -14;
+    const SB = (l0, l1, y0, y1, x0, x1, c) => v.box(SXL + x0, y0, SZ0 - l1, SXL + x1, y1, SZ0 - l0, c);
+    for (const [a, b] of [[0, 1], [6, 7]]) {
+      SB(1, 19, 0, 1, a, b, C.gold); SB(0, 0, 1, 2, a, b, C.gold);                                   // runners, thin, curling up at the front
+      SB(19, 20, 2, 3, a, b, C.gold); SB(21, 22, 4, 5, a, b, C.gold); SB(23, 24, 6, 8, a, b, C.gold);
+      SB(4, 5, 2, 4, a, b, C.post); SB(14, 15, 2, 4, a, b, C.post);                                  // struts: open air between runner and body
+      SB(5, 13, 6, 7, a, b, C.red); SB(5, 13, 8, 8, a, b, C.gold);                                   // sides, with a gold rim
+      SB(14, 19, 6, 6, a, b, C.red); SB(14, 19, 7, 7, a, b, C.gold);                                 // lower toward the front
+      SB(4, 4, 6, 8, a, b, C.red); SB(4, 4, 9, 9, a, b, C.gold);
+    }
+    SB(1, 19, 5, 5, 0, 7, C.carriage);                                                                // floor
+    SB(1, 1, 6, 14, 0, 7, C.red); SB(1, 1, 15, 15, 0, 7, C.gold);                                     // the back: high, and curling over
+    SB(2, 2, 6, 12, 0, 7, C.red); SB(2, 2, 13, 13, 0, 7, C.gold);
+    SB(3, 3, 6, 10, 0, 7, C.red); SB(3, 3, 11, 11, 0, 7, C.gold);
+    SB(0, 0, 13, 16, 1, 6, C.gold);
+    SB(19, 19, 6, 9, 0, 7, C.red); SB(19, 19, 10, 10, 1, 6, C.gold); SB(20, 20, 8, 10, 2, 5, C.gold); // the dash, with a scroll
+    SB(4, 5, 6, 6, 2, 5, C.cream);                                                                    // seat
+    SB(6, 13, 6, 8, 2, 5, C.sack); SB(6, 13, 9, 10, 1, 6, C.sack); SB(7, 12, 11, 11, 1, 6, C.sack);   // the sack: full, bulging over the rim
+    SB(7, 12, 12, 12, 2, 5, C.sack); SB(8, 11, 13, 13, 3, 4, C.sack); SB(9, 10, 14, 14, 3, 4, C.red); SB(9, 10, 15, 15, 3, 4, C.sack);
+    gift(SXL + 1, 6, SZ0 - 17, 5, 3, 4, C.elfBlue, C.cream);                                           // a parcel in the front
+    gift(-10, 0, -20, 4, 4, 4, C.giftGreen, C.gold);                                                    // and one on the snow
+    SB(1, 1, 16, 18, 7, 7, C.iron);                                                                    // lantern post at the back
+    light(lm(SXL + 7.5, 19.5, SZ0 - 0.5, 3, 3, 3), 1);
+    discs.push(lm(SXL + 4, 0.4, SZ0 - 12, 14, 32, 1, 0, -Math.PI / 2));                               // warm on the snow round it
+    spill(lm(SXL + 8.1, 5.5, SZ0 - 12, 24, 6, 1, Math.PI / 2), 0.3);                                   // warm on its side
 
-    /* three reindeer, each a different way (the village's shapes, standing still) */
-    const deer = (x, z, face, pose, nose) => {
-      const put = (x0, y0, z0, x1, y1, z1, c) => {
-        for (let a = x0; a <= x1; a++) for (let b = y0; b <= y1; b++) for (let d = z0; d <= z1; d++) v.set(x + face * (a - 3 + (face < 0 ? 1 : 0)), b, z + d - 1, c);
-      };
+    /* three reindeer in a line in front of the sleigh (the village's shapes, standing still), facing -z */
+    const deer = (x, zc, pose, nose) => {
+      const put = (a0, y0, d0, a1, y1, d1, c) => v.box(x + d0, y0, zc + 3 - a1, x + d1, y1, zc + 3 - a0, c);
       put(0, 3, 0, 5, 5, 1, C.deer); put(-1, 4, 0, 0, 5, 1, C.cream);
       put(0, 0, 0, 1, 2, 1, C.deer); put(4, 0, 0, 5, 2, 1, C.deer);
       put(2, 3, 0, 2, 5, 1, C.gold);                                       // harness strap
-      if (pose === 'up') { put(5, 6, 0, 6, 7, 1, C.deer); put(6, 8, 0, 8, 9, 1, C.deer2); put(6, 10, -1, 7, 10, 2, C.deer2); put(6, 11, -1, 7, 11, -1, C.deer2); put(6, 11, 2, 7, 11, 2, C.deer2); put(5, 6, 0, 6, 6, 1, C.gold); if (nose) put(9, 8, 0, 9, 8, 1, C.red); }
-      else { put(6, 1, 0, 7, 4, 1, C.deer); put(7, 0, 0, 8, 1, 1, C.deer2); put(7, 2, -1, 8, 2, 2, C.deer2); put(7, 3, -1, 8, 3, -1, C.deer2); put(7, 3, 2, 8, 3, 2, C.deer2); }
+      if (pose === 'up') {
+        put(5, 6, 0, 6, 7, 1, C.deer); put(6, 8, 0, 8, 9, 1, C.deer2); put(5, 6, 0, 6, 6, 1, C.gold);
+        put(6, 10, -1, 7, 10, 2, C.deer2); put(6, 11, -1, 7, 11, -1, C.deer2); put(6, 11, 2, 7, 11, 2, C.deer2);
+        if (nose) put(9, 8, 0, 9, 8, 1, C.red);
+      } else {
+        put(6, 1, 0, 7, 4, 1, C.deer); put(7, 0, 0, 8, 1, 1, C.deer2);
+        put(7, 2, -1, 8, 2, 2, C.deer2); put(7, 3, -1, 8, 3, -1, C.deer2); put(7, 3, 2, 8, 3, 2, C.deer2);
+      }
     };
-    deer(40, -33, -1, 'up', true); deer(47, -28, -1, 'down'); deer(54, -35, -1, 'up');
+    deer(0, -48, 'up', true); deer(0, -63, 'down'); deer(0, -78, 'up');
 
-    /* the elves' places: stand-ins, about 8 x 12 px; hats bright */
-    const elf = (x, z, tunic, hat) => {                                     // 4 wide, 9 tall: about 8 x 16 px
-      v.box(x, 0, z, x, 0, z + 1, C.timber); v.box(x + 3, 0, z, x + 3, 0, z + 1, C.timber);        // boots
-      v.box(x, 1, z, x, 1, z + 1, tunic); v.box(x + 3, 1, z, x + 3, 1, z + 1, tunic);              // legs
-      v.box(x, 2, z, x + 3, 3, z + 1, tunic); v.box(x, 2, z, x + 3, 2, z, C.gold);                  // body, belt
-      v.box(x + 1, 4, z, x + 2, 5, z + 1, C.skin); v.set(x, 5, z, C.skin); v.set(x + 3, 5, z, C.skin); // head, pointed ears
-      v.box(x, 6, z, x + 3, 6, z + 1, hat); v.box(x + 1, 7, z, x + 2, 7, z + 1, hat);                // hat
-      v.box(x + 1, 8, z, x + 1, 9, z + 1, hat); v.box(x + 2, 9, z, x + 2, 9, z + 1, C.cream);        // tip and bobble
+    /* the elves' places: stand-ins, 4 wide (along z) and 9 tall, about 8 x 16 px; hats bright; clear snow round each */
+    const elf = (x, z, tunic, hat) => {
+      v.box(x, 0, z, x + 1, 0, z, C.timber); v.box(x, 0, z + 3, x + 1, 0, z + 3, C.timber);            // boots
+      v.box(x, 1, z, x + 1, 1, z, tunic); v.box(x, 1, z + 3, x + 1, 1, z + 3, tunic);                  // legs
+      v.box(x, 2, z, x + 1, 3, z + 3, tunic); v.box(x + 1, 2, z, x + 1, 2, z + 3, C.gold);            // body, belt
+      v.box(x, 4, z + 1, x + 1, 5, z + 2, C.skin); v.set(x, 5, z, C.skin); v.set(x, 5, z + 3, C.skin); // head, pointed ears
+      v.box(x, 6, z, x + 1, 6, z + 3, hat); v.box(x, 7, z + 1, x + 1, 7, z + 2, hat);                  // hat
+      v.box(x, 8, z + 1, x + 1, 9, z + 1, hat); v.box(x, 9, z + 2, x + 1, 9, z + 2, C.cream);          // tip and bobble
     };
-    elf(-39, -23, C.elfGreen, C.red); elf(-6, -23, C.red, C.gold); elf(16, -23, C.elfBlue, C.red);
+    elf(3, 14, C.elfGreen, C.red); elf(9, 3, C.red, C.gold); elf(4, -8, C.elfBlue, C.red);
 
-    /* a small decorated tree at the right, with strings of lights */
+    /* a striped pole, a small decorated tree standing alone, two lamps */
+    { const [px, pz] = WL(26, -36); for (let y = 0; y < 24; y++) v.box(px, y, pz, px + 1, y, pz + 1, ((y >> 1) & 1) ? C.cream : C.red); v.box(px - 1, 24, pz - 1, px + 2, 26, pz + 2, C.gold); }
     {
-      const TX = 60, TZ = -9;
+      const [TX, TZ] = WL(44, 0);
       v.box(TX - 1, 0, TZ - 1, TX, 3, TZ, C.trunk);
       for (let t = 0; t < 3; t++) {
         const y0 = 3 + t * 4, r = 6 - t * 2;
-        for (let y = 0; y < 4; y++) {
-          const rr = Math.max(1, r - Math.floor(y * 0.9));
-          v.box(TX - rr, y0 + y, TZ - rr, TX + rr - 1, y0 + y, TZ + rr - 1, (x, yy, z) => (hash(x, z + yy, 3) < 0.35 ? C.pine : C.pine2));
-        }
+        for (let y = 0; y < 4; y++) { const rr = Math.max(1, r - Math.floor(y * 0.9)); v.box(TX - rr, y0 + y, TZ - rr, TX + rr - 1, y0 + y, TZ + rr - 1, (x, yy, z) => (hash(x, z + yy, 3) < 0.35 ? C.pine : C.pine2)); }
         if (t) for (let k = 0; k < 5; k++) { const a = hash(t, k, 4) * 6.28; v.set(Math.round(TX + Math.cos(a) * (r - 1)), y0 + 1, Math.round(TZ + Math.sin(a) * (r - 1)) + 1, [C.red, C.gold, C.elfBlue][k % 3]); }
       }
-      v.box(TX - 1, 15, TZ - 1, TX, 18, TZ, C.gold); v.box(TX - 3, 16, TZ - 1, TX + 2, 17, TZ, C.gold);          // star
-      for (let k = 0; k < 8; k++) { const a = k * 0.8 + 0.3, r = 5 - (k >> 1) * 1.2, y = 4 + k * 1.3 | 0; light(at(TX + Math.cos(a) * r, y + 1, TZ + Math.sin(a) * r + 1.2, 1.4, 1.4, 1.4), 2 + 10 * k); }
+      v.box(TX - 1, 15, TZ - 1, TX, 18, TZ, C.gold); v.box(TX - 3, 16, TZ - 1, TX + 2, 17, TZ, C.gold);
+      for (let k = 0; k < 8; k++) { const a = k * 0.8 + 0.3, r = 5 - (k >> 1) * 1.2, y = 4 + k * 1.3 | 0; light(lm(TX + Math.cos(a) * r, y + 1, TZ + Math.sin(a) * r + 1.2, 1.4, 1.4, 1.4), 2 + 10 * k); }
     }
-    // snow banked at the foot of the hall's front, leaving the door and windows clear
-    for (let x = MX0 - 1; x <= MX1 + 1; x += 3) if (!((x >= PX0 - 2 && x <= PX1 + 2)) && hash(x, 1, 12) < 0.5) v.box(x, 0, ZF, x + 2, 1, ZF + 1, C.snow);
-
-    /* lamps: posts in the mesh, bulb and ground glow instanced */
-    for (const [x, z] of [[-45, -26], [37, -25], [-41, 17]]) {
+    const lamp = (x, z) => {
       v.box(x, 0, z, x + 1, 13, z + 1, C.post); v.box(x - 1, 14, z - 1, x + 2, 14, z + 2, C.post); v.box(x - 1, 18, z - 1, x + 2, 18, z + 2, C.snow);
-      light(at(x + 1, 16, z + 1, 3, 3, 3), 1);
-      discs.push(at(x + 1, 0.4, z + 3, 24, 18, 1, -Math.PI / 2));
+      light(lm(x + 1, 16, z + 1, 3, 3, 3), 1);
+      discs.push(lm(x + 1, 0.4, z + 1, 22, 22, 1, 0, -Math.PI / 2));
+    };
+    { const [lx, lz] = WL(30, -12); lamp(lx, lz); const [px, pz] = WL(-41, -27); lamp(px, pz); }
+
+    /* the foreground: a frozen pond with a snowy rim, and three small pines, low and sparse */
+    {
+      const [pcx, pcy, rx, ry] = [-10, -46, 17, 5.2];
+      for (let cx = -80; cx <= 120; cx += 2) for (let cz = -20; cz <= 140; cz += 2) {
+        const [sx, sy] = wsScreen(cx + 1, cz + 1), ex = (sx - pcx) / rx, ey = (sy - pcy) / ry, ang = Math.atan2(ey, ex);
+        const d = Math.hypot(ex, ey) / (1 + 0.14 * Math.sin(ang * 3 + 1) + 0.1 * (hash(cx, cz, 41) - 0.5));
+        if (d < 0.8) cell(cx, cz, hash(cx, cz, 42) < 0.3 ? C.pond : C.ice2, 0.25);
+        else if (d < 1.0) cell(cx, cz, C.snow2, 0.25);
+      }
+      for (const [sx, sy, h] of [[-54, -40, 14], [47, -42, 12], [31, -55, 13]]) {
+        const [x, z] = WL(sx, sy);
+        v.box(x - 1, 0, z - 1, x, 2, z, C.trunk);
+        for (let t = 0; t < 3; t++) { const r = 4 - t, y0 = 3 + t * 3; v.box(x - r, y0, z - r, x + r - 1, y0 + 1, z + r - 1, (xx, yy, zz) => (hash(xx, zz, 17) < 0.4 ? C.pine : C.pine2)); v.box(x - r + 1, y0 + 2, z - r + 1, x + r - 2, y0 + 2, z + r - 2, C.snow); }
+        v.box(x - 1, 12, z - 1, x, 13, z, C.pine2); v.box(x - 1, 14, z - 1, x, 14, z, C.snow);
+      }
     }
 
     const mesh = v.mesh(chunkMat);
-    mesh.castShadow = false; mesh.receiveShadow = true;
-    mesh.matrixAutoUpdate = false; mesh.matrix.copy(WS_FRAME);
-    g.add(mesh);
-    // the glow
-    const mk = (geo, mat, list) => { const m = instanced(geo, mat, list); m.instanceColor = null; g.add(m); return m; };
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    wg.add(mesh);
     const lampM = new THREE.InstancedMesh(wsBox, windows.material, lights.length);
     lights.forEach((m, i) => { lampM.setMatrixAt(i, m); lampM.setColorAt(i, DARK); });
-    lampM.frustumCulled = false; g.add(lampM);
+    lampM.frustumCulled = false; wg.add(lampM);
     const spillMesh = new THREE.InstancedMesh(windows.geometry, spills.material, spillL.length);
     const poolMesh = new THREE.InstancedMesh(windows.geometry, pools.material, poolL.length);
     spillL.forEach((m, i) => { spillMesh.setMatrixAt(i, m); spillMesh.setColorAt(i, DARK); });
     poolL.forEach((m, i) => { poolMesh.setMatrixAt(i, m); poolMesh.setColorAt(i, DARK); });
-    spillMesh.frustumCulled = poolMesh.frustumCulled = false; g.add(spillMesh, poolMesh);
-    const discMesh = mk(windows.geometry, lampPoolMat, discs);
-    ws = { lampM, kinds, spillMesh, poolMesh, nSpill: spillL.length, nPool: poolL.length, smoke: smokeAt };
+    spillMesh.frustumCulled = poolMesh.frustumCulled = false; wg.add(spillMesh, poolMesh);
+    const discMesh = instanced(windows.geometry, lampPoolMat, discs); discMesh.instanceColor = null; wg.add(discMesh);
+    g.add(wg);
+    ws = { lampM, kinds, spillMesh, poolMesh, spillK, nSpill: spillL.length, nPool: poolL.length };
     for (let k = 0; k < WS_PUFFS; k++) smokeAt.toArray(puffO, (nHouse + STEAM + k) * 3);
     g.userData.ws = true;
   }
+
   function buildChunk(i) {
     const g = new THREE.Group(), x0 = X0(i), x1 = x0 + CHUNK, parts = [];
     const s0 = sAt(x0), s1 = sAt(x1);
@@ -1349,7 +1369,7 @@ export function buildVillage(world) {
           lampM.setColorAt(i, col);
         }
         lampM.instanceColor.needsUpdate = true;
-        for (let i = 0; i < ws.nSpill; i++) spillMesh.setColorAt(i, col.setScalar(0.6 * lampOn));
+        for (let i = 0; i < ws.nSpill; i++) spillMesh.setColorAt(i, col.setScalar(0.6 * lampOn * ws.spillK[i]));
         for (let i = 0; i < ws.nPool; i++) poolMesh.setColorAt(i, col.setScalar(0.8 * lampOn));
         spillMesh.instanceColor.needsUpdate = poolMesh.instanceColor.needsUpdate = true;
       }

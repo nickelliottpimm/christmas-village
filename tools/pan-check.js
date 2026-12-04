@@ -14,7 +14,7 @@ const path = require('path');
   await p.goto(`file://${path.resolve(repo)}/dist/index.html`);
   await p.waitForFunction(() => window.__village);
   await p.evaluate(() => { const v = window.__village; v.pause(true); v.drift(false); v.calm(true); v.train('none'); });
-  const places = [['village leaving', 60], ['first woods', 300], ['first woods, dead stand', 330], ['placeholder scene', 640], ['second woods, dead stand', 925], ['village arriving', 1290]];
+  const places = [['village leaving', 60], ['first woods', 300], ['first woods, dead stand', 330], ['workshop, arriving', 630], ['workshop at the stop', 687], ['second woods, dead stand', 925], ['village arriving', 1290]];
   for (const [label, time] of [['day', 0.5], ['night', 0.95]]) {
     for (const [name, X] of places) {
       const r = await p.evaluate(([time, X, dump]) => {

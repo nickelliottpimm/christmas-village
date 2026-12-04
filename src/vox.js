@@ -80,5 +80,5 @@ export const C = {
   copper: 0x3f6b5a, ballast: 0x767a89, loco: 0x24483a, carriage: 0x7d2b2a, cream: 0xd8c9a3,
   door: 0x2f5a46, pine: 0x1f4a3c, pine2: 0x2b5c46, trunk: 0x4a2f22, deadwood: 0x56402f, deadwood2: 0x3f2d22,
   iron: 0x23232c, post: 0x3b3f50, red: 0xb5302f, gold: 0xe0a93a, carrot: 0xe0782f,
-  elfGreen: 0x2f8a4a, elfBlue: 0x3f6fd0, sack: 0xb8964a, giftGreen: 0x2f7a4c, brick: 0xa4574a,
+  elfGreen: 0x2f8a4a, elfBlue: 0x3f6fd0, sack: 0x9a7a58, giftGreen: 0x2f7a4c, brick: 0xa4574a,
 };
