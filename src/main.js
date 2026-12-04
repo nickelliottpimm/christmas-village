@@ -329,6 +329,7 @@ window.__village = {
   },
   tripState: () => village.tripState(),
   deerState: () => village.deerState(),
+  workshopClock: c => village.workshopClock(c),
   pause: on => { paused = on; }, // stop the clock, so a screenshot shows exactly what set() left
   trainState: () => village.trainState(),
   train: f => village.setTrain(f), // 'halt' parks it at the halt, 'none' hides it, a number 0..1 runs it along the line

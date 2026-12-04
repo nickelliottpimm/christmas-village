@@ -943,7 +943,74 @@ export function buildVillage(world) {
      Local coordinates are world units from the ground point under screen (WS_X, 0). */
   const WS_X = TRIP_B + 17, WS_Y = tripSy(TRIP_B), WS_PUFFS = 10;
   const wsBox = new THREE.BoxGeometry(1, 1, 1);
-  let ws = null; // the live workshop: its lights, to be driven by update()
+  let ws = null; // the live workshop: its lights and animated parts, to be driven by update()
+  /* the workshop's moving parts, all on the deer's compiled material (so nothing compiles on arrival): the elves in two
+     leg poses, a parcel, and the reindeers' heads. Shapes built once and kept. Built facing +x about their centres
+     (the elf 2 deep and 4 wide, as before), so a quarter turn about an integer point stays on the voxel grid. */
+  const DEER_ZC = [-48, -63, -78]; // the team, nearest the sleigh first; the lead is the last, farthest
+  const wsPart = fill => { const vv = new Vox(); fill(vv); const g = vv.mesh().geometry; g.translate(-1, 0, -2); return g; };
+  const ELF_GEO = [0, 1].map(pose => wsPart(vv => {
+    const [lf, lb] = pose ? [3, 0] : [0, 3];                                                       // which leg is forward
+    for (const [z, x] of [[lf, 1], [lb, -1]]) { vv.box(x, 0, z, x + 1, 0, z, C.timber); vv.box(x, 1, z, x + 1, 1, z, C.elfGreen); } // boots and legs
+    vv.box(0, 2, 0, 1, 3, 3, C.elfGreen); vv.box(1, 2, 0, 1, 2, 3, C.gold);                      // body, belt
+    vv.box(0, 4, 1, 1, 5, 2, C.skin); vv.set(0, 5, 0, C.skin); vv.set(0, 5, 3, C.skin);           // head, pointed ears
+    vv.box(0, 6, 0, 1, 6, 3, C.red); vv.box(0, 7, 1, 1, 7, 2, C.red);                            // hat
+    vv.box(0, 8, 1, 1, 8, 2, C.red); vv.box(0, 9, 1, 1, 9, 2, C.cream);                          // tip and bobble
+  }));
+  const PARCEL_GEO = wsPart(vv => {                                                                 // held in front of the chest
+    vv.box(2, 2, 0, 3, 4, 3, C.elfBlue); vv.box(2, 2, 1, 3, 4, 2, C.cream); vv.box(2, 4, 0, 3, 4, 3, C.cream);
+  });
+  const HEAD_GEO = mergeGeometries([DEER_GEO.up, DEER_GEO.antUp]);                                  // neck, head, antlers
+  const ELF = { V: 8, C: 16, X: 9, Z0: 16, XD: -6, ZD: [-2, -9, -16], OFF: [0, 5.3, 10.6], DROP: 1.4, STEPS: 3 };
+  const HEAD_PAT = [[0, 0, 3.2], [0.75, 0, 1.4], [0, 0, 2.2], [-0.75, 0, 1.4], [0, 0, 2.6], [0, -0.55, 3], [0, 0, 1.8]]; // yaw, pitch, seconds
+  const HEAD_LEN = HEAD_PAT.reduce((a, p) => a + p[2], 0), HEAD_OFF = [0, 5.2, 10.4];
+  const eS = { show: false, x: 0, y: 0, z: 0, dir: 0, pose: 0, carry: 0, dropped: false };      // one elf's state, reused
+  const wE = new THREE.Matrix4(), wP = new THREE.Matrix4(), wH = new THREE.Matrix4(), wT = new THREE.Matrix4(), wB = new THREE.Matrix4(), wS = new THREE.Vector3();
+  const COS = [1, 0, -1, 0], SIN = [0, 1, 0, -1];                                                    // a quarter turn about y, exact
+  const turnY = (m, dir, x, y, z) => m.set(COS[dir], 0, SIN[dir], x, 0, 1, 0, y, -SIN[dir], 0, COS[dir], z, 0, 0, 0, 1);
+  const stepTop = px => { const c = px - 1; return c <= -5 ? 2 : c <= -3 ? 1 : 0; };               // the door sill and two steps
+  // An elf's loop, a pure function of the clock: out of the door along +x, down the lane along -z, a turn to the
+  // sleigh and the parcel set down, back up the lane and in. Positions are whole units, a pose change every 3.
+  function elfAt(i, clock, o) {
+    const E = ELF, zd = E.ZD[i], n1 = E.X - E.XD, n2 = E.Z0 - zd, d1 = n1 / E.V, d2 = n2 / E.V;
+    let t = (clock + E.OFF[i]) % E.C, n;
+    o.show = true; o.carry = 0; o.pose = 0; o.z = E.Z0; o.x = E.X; o.dropped = false;
+    if (t < d1) { n = Math.min(n1, Math.floor(t * E.V)); o.dir = 0; o.x = E.XD + n; o.carry = 1; o.pose = Math.floor(n / E.STEPS) & 1; }
+    else if ((t -= d1) < d2) { n = Math.min(n2, Math.floor(t * E.V)); o.dir = 1; o.z = E.Z0 - n; o.carry = 1; o.pose = Math.floor((n1 + n) / E.STEPS) & 1; }
+    else if ((t -= d2) < E.DROP) { o.dir = 2; o.z = zd; o.carry = t < 0.5 ? 1 : t < 1 ? 2 : 0; o.dropped = t >= 1; }
+    else if ((t -= E.DROP) < d2) { n = Math.min(n2, Math.floor(t * E.V)); o.dir = 3; o.z = zd + n; o.dropped = true; o.pose = Math.floor((n1 + n2 + n) / E.STEPS) & 1; }
+    else if ((t -= d2) < d1) { n = Math.min(n1, Math.floor(t * E.V)); o.dir = 2; o.x = E.X - n; o.dropped = true; o.pose = Math.floor((n1 + 2 * n2 + n) / E.STEPS) & 1; }
+    else { o.show = false; o.dropped = true; }                                                     // inside, a moment
+    o.y = o.dir === 0 || o.dir === 2 && o.z === E.Z0 ? stepTop(o.x) : 0;
+  }
+  const bowAt = (w, k, m) => { wT.copy(m).multiply(wB.makeTranslation(2, 5.5, 0)).scale(wS.set(2, 1, 2)); w.lampM.setMatrixAt(w.bowIdx + k, wT); };
+  function runWorkshop(dt) {
+    const w = ws, E = ELF;
+    w.clock += dt;
+    for (let i = 0; i < 3; i++) {
+      elfAt(i, w.clock, eS);
+      if (eS.dropped) w.dropped[i] = true;
+      if (eS.show) {
+        turnY(wE, eS.dir, eS.x, eS.y, eS.z);
+        w.elfA.setMatrixAt(i, eS.pose ? ZERO : wE); w.elfB.setMatrixAt(i, eS.pose ? wE : ZERO);
+        if (eS.carry) { wP.copy(wE); if (eS.carry === 2) wP.elements[13] -= 2; w.parcel.setMatrixAt(i, wP); bowAt(w, i, wP); } // 2: set down
+        else { w.parcel.setMatrixAt(i, ZERO); w.lampM.setMatrixAt(w.bowIdx + i, ZERO); }
+      } else { w.elfA.setMatrixAt(i, ZERO); w.elfB.setMatrixAt(i, ZERO); w.parcel.setMatrixAt(i, ZERO); w.lampM.setMatrixAt(w.bowIdx + i, ZERO); }
+      if (w.dropped[i]) { turnY(wP, 2, E.X, -2, E.ZD[i]); w.parcel.setMatrixAt(3 + i, wP); bowAt(w, 3 + i, wP); } else { w.parcel.setMatrixAt(3 + i, ZERO); w.lampM.setMatrixAt(w.bowIdx + 3 + i, ZERO); } // the pile by the sleigh
+    }
+    w.elfA.instanceMatrix.needsUpdate = w.elfB.instanceMatrix.needsUpdate = w.parcel.instanceMatrix.needsUpdate = w.lampM.instanceMatrix.needsUpdate = true;
+    // the reindeer lift, turn and lower their heads, each on its own offset; the matrices only change at a change of pose
+    for (let i = 0; i < 3; i++) {
+      let t = (w.clock + HEAD_OFF[i]) % HEAD_LEN, k = 0;
+      while (t >= HEAD_PAT[k][2]) t -= HEAD_PAT[k++][2];
+      if (w.headK[i] === k) continue;
+      w.headK[i] = k;
+      turnY(wH, 1, 1, 0, DEER_ZC[i] + 1);
+      wH.multiply(wT.makeTranslation(2.5, 6, 0)).multiply(wT.makeRotationY(HEAD_PAT[k][0])).multiply(wT.makeRotationZ(HEAD_PAT[k][1])).multiply(wT.makeTranslation(-2.5, -6, 0));
+      w.headM.setMatrixAt(i, wH); w.headM.instanceMatrix.needsUpdate = true;
+      if (i === 2) { wH.multiply(wT.makeTranslation(6.2, 8.8, 0)).scale(wS.set(2.4, 2.4, 2.4)); w.lampM.setMatrixAt(w.noseIdx, wH); w.lampM.instanceMatrix.needsUpdate = true; }
+    }
+  }
   const [WS_OX, WS_OZ] = Gf(WS_X, 0).map(Math.round);
   const WL = (dx, dy) => [Math.round(0.7071 * dx - 1.4142 * dy), Math.round(-0.7071 * dx - 1.4142 * dy)]; // screen offset (right, up) -> local x, z
   const wsScreen = (x, z) => [(x - z) * SXK, -(x + z) * K];                                                 // local ground point -> screen offset
@@ -952,9 +1019,10 @@ export function buildVillage(world) {
     wg.position.set(WS_OX, 0, WS_OZ);
     const lm = (x, y, z, sx = 1, sy = 1, sz = 1, ry = 0, rx = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, 0, 'YXZ')), new THREE.Vector3(sx, sy, sz));
-    const lights = [], kinds = [], spillL = [], spillK = [], poolL = [], discs = [];
+    const lights = [], kinds = [], spillL = [], spillK = [], poolL = [], poolK = [], discs = [];
     const light = (m, kind) => { lights.push(m); kinds.push(kind); };
     const spill = (m, k = 1) => { spillL.push(m); spillK.push(k); };
+    const pool = m => { poolL.push(m); poolK.push(1); };
     const stone = (x, y, z) => ((x * 7 + z * 3 + y) & 3) === 0 ? C.stone2 : C.stone;
     const S0 = sAt(WS_X);
 
@@ -989,9 +1057,10 @@ export function buildVillage(world) {
     for (let x = RX0; x <= RX1; x++) for (let z = RZ0; z <= RZ1; z++) {
       const base = WH + rise(x), end = z === RZ0 || z === RZ1, eave = dist(x) === 0;
       for (let y = WH; y <= base; y++) v.set(x, y, z, end && y < base - 1 ? C.timber2 : C.red);
-      const snowy = !eave && !end && hash(x, z >> 1, 5) < 0.1 + 0.8 * Math.pow(dist(x) / 13, 1.6) + 0.25 * (hash(x >> 1, z >> 3, 8) - 0.5);
-      v.set(x, base + 1, z, end || eave ? C.red : snowy ? (hash(x, z, 6) < 0.2 ? C.snow2 : C.snow) : C.red);
-      if (!end && !eave && dist(x) > 5 && hash(x, z >> 1, 7) < 0.5) v.set(x, base, z, C.snow);
+      // snow in a few large calm patches and bands along the slope (a slow value noise), thicker toward the crest;
+      // the red shows between them, as on the village roofs
+      const sn = vnoise(z, x * 2.2, 12, 21) + 0.4 * Math.pow(dist(x) / 13, 1.3), snowy = !eave && !end && sn > 0.84;
+      v.set(x, base + 1, z, end || eave ? C.red : snowy ? (sn < 0.88 ? C.snow2 : C.snow) : C.red);
     }
     // openings through a 2-thick wall: trim, a cross of bars, a lit pane behind. X: in a +x wall at xf; Z: in a +z wall at zf
     const opX = (z0, z1, y0, y1, xf, bars) => {
@@ -1002,7 +1071,7 @@ export function buildVillage(world) {
       light(lm(xf - 0.7, (y0 + y1 + 1) / 2, (z0 + z1 + 1) / 2, 0.3, y1 - y0 + 1, z1 - z0 + 1), 0);
       const w = z1 - z0 + 1, zc = (z0 + z1 + 1) / 2;
       spill(lm(xf + 1.1, (y0 - 1) / 2 + 1, zc, w + 4, y0 + 1, 1, Math.PI / 2));
-      poolL.push(lm(xf + 4.5, 0.35, zc, 10, w + 6, 1, 0, -Math.PI / 2));
+      pool(lm(xf + 4.5, 0.35, zc, 10, w + 6, 1, 0, -Math.PI / 2));
     };
     const opZ = (x0, x1, y0, y1, zf, bars) => {
       for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { v.del(x, y, zf); v.del(x, y, zf - 1); }
@@ -1012,7 +1081,7 @@ export function buildVillage(world) {
       light(lm((x0 + x1 + 1) / 2, (y0 + y1 + 1) / 2, zf - 0.7, x1 - x0 + 1, y1 - y0 + 1, 0.3), 0);
       const w = x1 - x0 + 1, xc = (x0 + x1 + 1) / 2;
       spill(lm(xc, (y0 - 1) / 2 + 1, zf + 1.1, w + 4, y0 + 1));
-      poolL.push(lm(xc, 0.35, zf + 4.5, w + 6, 10, 1, 0, -Math.PI / 2));
+      pool(lm(xc, 0.35, zf + 4.5, w + 6, 10, 1, 0, -Math.PI / 2));
     };
     opX(-3, 2, 6, 12, HX1, true); opX(28, 33, 6, 12, HX1, true);               // the long wall, either side of the porch
     opZ(-34, -30, 6, 12, HZ1, true); opZ(-20, -16, 6, 12, HZ1, true);           // the gable end
@@ -1034,7 +1103,7 @@ export function buildVillage(world) {
     for (let x = HX1 + 1; x <= PX1; x++) for (let z = PZ - PW; z < PZ + PW; z++) {
       const top = WH + Math.floor((PW - Math.abs(z + 0.5 - PZ)) * 1.1), front = x >= PX1 - 1;
       for (let y = WH; y <= top; y++) v.set(x, y, z, front && y < top - 1 ? C.timber2 : C.red);
-      if (!front && hash(x, z, 15) < 0.7) v.set(x, top + 1, z, C.snow); else v.set(x, top + 1, z, C.red);
+      if (!front && vnoise(x * 1.5, z, 6, 23) + 0.1 * (top - WH) / 9 > 0.52) v.set(x, top + 1, z, C.snow); else v.set(x, top + 1, z, C.red);
     }
     const DZ0 = PZ - 4, DZ1 = PZ + 3, DY1 = 12;                                    // the door: 8 wide, 11 high
     for (let z = DZ0; z <= DZ1; z++) for (let y = 2; y <= DY1; y++) { v.del(PX1, y, z); v.del(PX1 - 1, y, z); }
@@ -1043,7 +1112,7 @@ export function buildVillage(world) {
     for (const [z0, z1] of [[DZ0 - 4, DZ0 - 3], [DZ1 + 3, DZ1 + 4]]) v.box(PX1 + 1, 2, z0, PX1 + 5, DY1, z1, C.door); // leaves swung out
     v.box(PX1 + 1, 0, DZ0 - 2, PX1 + 3, 0, DZ1 + 2, C.stone2); v.box(PX1 + 1, 1, DZ0 - 1, PX1 + 1, 1, DZ1 + 1, C.stone2); // steps
     light(lm(PX1 - 0.7, (2 + DY1 + 1) / 2, PZ, 0.3, DY1 - 1, 8), 3);
-    poolL.push(lm(PX1 + 8, 0.35, PZ, 14, 20, 1, 0, -Math.PI / 2));
+    pool(lm(PX1 + 8, 0.35, PZ, 14, 20, 1, 0, -Math.PI / 2));
     // sign board over the door, and a gold star on the gable
     v.box(PX1 + 1, WH + 1, PZ - 5, PX1 + 1, WH + 3, PZ + 4, C.cream);
     v.box(PX1 + 1, WH + 1, PZ - 5, PX1 + 1, WH + 1, PZ + 4, C.gold); v.box(PX1 + 1, WH + 3, PZ - 5, PX1 + 1, WH + 3, PZ + 4, C.gold);
@@ -1107,36 +1176,24 @@ export function buildVillage(world) {
     discs.push(lm(SXL + 4, 0.4, SZ0 - 12, 14, 32, 1, 0, -Math.PI / 2));                               // warm on the snow round it
     spill(lm(SXL + 8.1, 5.5, SZ0 - 12, 24, 6, 1, Math.PI / 2), 0.3);                                   // warm on its side
 
-    /* three reindeer in a line in front of the sleigh (the village's shapes, standing still), facing -z */
-    const deer = (x, zc, pose, nose) => {
-      const put = (a0, y0, d0, a1, y1, d1, c) => v.box(x + d0, y0, zc + 3 - a1, x + d1, y1, zc + 3 - a0, c);
+    /* three reindeer in a line in front of the sleigh (the village's shapes), facing -z. Only bodies and legs are here;
+       the heads are one instanced mesh (below), so they can lift and turn. Gold reins join them to the sleigh. */
+    const deer = zc => {
+      const put = (a0, y0, d0, a1, y1, d1, c) => v.box(d0, y0, zc + 3 - a1, d1, y1, zc + 3 - a0, c);
       put(0, 3, 0, 5, 5, 1, C.deer); put(-1, 4, 0, 0, 5, 1, C.cream);
       put(0, 0, 0, 1, 2, 1, C.deer); put(4, 0, 0, 5, 2, 1, C.deer);
       put(2, 3, 0, 2, 5, 1, C.gold);                                       // harness strap
-      if (pose === 'up') {
-        put(5, 6, 0, 6, 7, 1, C.deer); put(6, 8, 0, 8, 9, 1, C.deer2); put(5, 6, 0, 6, 6, 1, C.gold);
-        put(6, 10, -1, 7, 10, 2, C.deer2); put(6, 11, -1, 7, 11, -1, C.deer2); put(6, 11, 2, 7, 11, 2, C.deer2);
-        if (nose) put(9, 8, 0, 9, 8, 1, C.red);
-      } else {
-        put(6, 1, 0, 7, 4, 1, C.deer); put(7, 0, 0, 8, 1, 1, C.deer2);
-        put(7, 2, -1, 8, 2, 2, C.deer2); put(7, 3, -1, 8, 3, -1, C.deer2); put(7, 3, 2, 8, 3, 2, C.deer2);
-      }
     };
-    deer(0, -48, 'up', true); deer(0, -63, 'down'); deer(0, -78, 'up');
+    for (const zc of DEER_ZC) deer(zc);
+    v.box(0, 5, -44, 0, 5, -42, C.gold); v.box(0, 6, -41, 0, 6, -39, C.gold); v.box(0, 7, -38, 0, 7, -36, C.gold); v.set(0, 8, -35, C.gold); // up to the dash
+    v.box(0, 5, -59, 0, 5, -51, C.gold); v.box(0, 5, -74, 0, 5, -66, C.gold);                                         // deer to deer
+    poolL.push(lm(1, 0.35, -62, 15, 48, 1, 0, -Math.PI / 2)); poolK.push(0.4);                                         // a faint warm pool under the team at night
+    light(lm(1, 8, -80, 2, 2, 2), 4);                                                                                    // the lead's red nose (moved with its head)
+    const noseIdx = lights.length - 1;
+    const bowIdx = lights.length; for (let k = 0; k < 6; k++) light(lm(0, -50, 0, 0.001, 0.001, 0.001), 6); // a gold bow on each parcel (unlit, so the parcels read at night); placed by runWorkshop
 
-    /* the elves' places: stand-ins, 4 wide (along z) and 9 tall, about 8 x 16 px; hats bright; clear snow round each */
-    const elf = (x, z, tunic, hat) => {
-      v.box(x, 0, z, x + 1, 0, z, C.timber); v.box(x, 0, z + 3, x + 1, 0, z + 3, C.timber);            // boots
-      v.box(x, 1, z, x + 1, 1, z, tunic); v.box(x, 1, z + 3, x + 1, 1, z + 3, tunic);                  // legs
-      v.box(x, 2, z, x + 1, 3, z + 3, tunic); v.box(x + 1, 2, z, x + 1, 2, z + 3, C.gold);            // body, belt
-      v.box(x, 4, z + 1, x + 1, 5, z + 2, C.skin); v.set(x, 5, z, C.skin); v.set(x, 5, z + 3, C.skin); // head, pointed ears
-      v.box(x, 6, z, x + 1, 6, z + 3, hat); v.box(x, 7, z + 1, x + 1, 7, z + 2, hat);                  // hat
-      v.box(x, 8, z + 1, x + 1, 9, z + 1, hat); v.box(x, 9, z + 2, x + 1, 9, z + 2, C.cream);          // tip and bobble
-    };
-    elf(3, 14, C.elfGreen, C.red); elf(9, 3, C.red, C.gold); elf(4, -8, C.elfBlue, C.red);
-
-    /* a striped pole, a small decorated tree standing alone, two lamps */
-    { const [px, pz] = WL(26, -36); for (let y = 0; y < 24; y++) v.box(px, y, pz, px + 1, y, pz + 1, ((y >> 1) & 1) ? C.cream : C.red); v.box(px - 1, 24, pz - 1, px + 2, 26, pz + 2, C.gold); }
+    /* a short striped pole, a small decorated tree standing alone, two low lamps */
+    { const px = -6, pz = -10; for (let y = 0; y < 12; y++) v.box(px, y, pz, px + 1, y, pz + 1, ((y >> 1) & 1) ? C.cream : C.red); v.box(px - 1, 12, pz - 1, px + 2, 13, pz + 2, C.gold); } // short, above the line by the door, clear of the elves' lanes
     {
       const [TX, TZ] = WL(44, 0);
       v.box(TX - 1, 0, TZ - 1, TX, 3, TZ, C.trunk);
@@ -1149,20 +1206,19 @@ export function buildVillage(world) {
       for (let k = 0; k < 8; k++) { const a = k * 0.8 + 0.3, r = 5 - (k >> 1) * 1.2, y = 4 + k * 1.3 | 0; light(lm(TX + Math.cos(a) * r, y + 1, TZ + Math.sin(a) * r + 1.2, 1.4, 1.4, 1.4), 2 + 10 * k); }
     }
     const lamp = (x, z) => {
-      v.box(x, 0, z, x + 1, 13, z + 1, C.post); v.box(x - 1, 14, z - 1, x + 2, 14, z + 2, C.post); v.box(x - 1, 18, z - 1, x + 2, 18, z + 2, C.snow);
-      light(lm(x + 1, 16, z + 1, 3, 3, 3), 1);
+      v.box(x, 0, z, x + 1, 7, z + 1, C.post); v.box(x - 1, 8, z - 1, x + 2, 8, z + 2, C.post); v.box(x - 1, 12, z - 1, x + 2, 12, z + 2, C.snow);
+      light(lm(x + 1, 10, z + 1, 3, 3, 3), 1);
       discs.push(lm(x + 1, 0.4, z + 1, 22, 22, 1, 0, -Math.PI / 2));
     };
     { const [lx, lz] = WL(30, -12); lamp(lx, lz); const [px, pz] = WL(-41, -27); lamp(px, pz); }
 
-    /* the foreground: a frozen pond with a snowy rim, and three small pines, low and sparse */
+    /* the foreground: a frozen pond like the village's, and three small pines, low and sparse */
     {
       const [pcx, pcy, rx, ry] = [-10, -46, 17, 5.2];
       for (let cx = -80; cx <= 120; cx += 2) for (let cz = -20; cz <= 140; cz += 2) {
-        const [sx, sy] = wsScreen(cx + 1, cz + 1), ex = (sx - pcx) / rx, ey = (sy - pcy) / ry, ang = Math.atan2(ey, ex);
-        const d = Math.hypot(ex, ey) / (1 + 0.14 * Math.sin(ang * 3 + 1) + 0.1 * (hash(cx, cz, 41) - 0.5));
-        if (d < 0.8) cell(cx, cz, hash(cx, cz, 42) < 0.3 ? C.pond : C.ice2, 0.25);
-        else if (d < 1.0) cell(cx, cz, C.snow2, 0.25);
+        const [sx, sy] = wsScreen(cx + 1, cz + 1), ex = (sx - pcx) / rx, ey = (sy - pcy) / ry;
+        const d = Math.hypot(ex, ey);                               // the village pond: a clear oval, a darker rim outside 0.74
+        if (d < 1) cell(cx, cz, d > 0.74 ? C.ice : C.pond, 0.25);
       }
       for (const [sx, sy, h] of [[-54, -40, 14], [47, -42, 12], [31, -55, 13]]) {
         const [x, z] = WL(sx, sy);
@@ -1184,8 +1240,12 @@ export function buildVillage(world) {
     poolL.forEach((m, i) => { poolMesh.setMatrixAt(i, m); poolMesh.setColorAt(i, DARK); });
     spillMesh.frustumCulled = poolMesh.frustumCulled = false; wg.add(spillMesh, poolMesh);
     const discMesh = instanced(windows.geometry, lampPoolMat, discs); discMesh.instanceColor = null; wg.add(discMesh);
+    const mk = (geo, n) => { const m = new THREE.InstancedMesh(geo, deerMat, n); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; wg.add(m); return m; };
+    const elfA = mk(ELF_GEO[0], 3), elfB = mk(ELF_GEO[1], 3), parcel = mk(PARCEL_GEO, 6), headM = mk(HEAD_GEO, 3);
     g.add(wg);
-    ws = { lampM, kinds, spillMesh, poolMesh, spillK, nSpill: spillL.length, nPool: poolL.length };
+    ws = { lampM, kinds, spillMesh, poolMesh, spillK, poolK, nSpill: spillL.length, nPool: poolL.length, elfA, elfB, parcel, headM, noseIdx, bowIdx,
+      clock: 0, dropped: [false, false, false], headK: [-1, -1, -1] };
+    runWorkshop(0);
     for (let k = 0; k < WS_PUFFS; k++) smokeAt.toArray(puffO, (nHouse + STEAM + k) * 3);
     g.userData.ws = true;
   }
@@ -1317,6 +1377,8 @@ export function buildVillage(world) {
       runDeer(0);
     },
     deerState: () => herd.map(d => d.state),
+    // test hook: set the workshop's clock (seconds); the elves' loop and the reindeers' heads follow it. Returns the clock, or null with no workshop
+    workshopClock(c) { if (!ws) return null; if (c !== undefined) { ws.clock = c; ws.headK.fill(-1); ws.dropped.fill(false); runWorkshop(0); } return ws.clock; },
     calm(on) { smoke.visible = !on; },
     update(t, dt) {
       elapsed += dt;
@@ -1365,14 +1427,17 @@ export function buildVillage(world) {
           if (k === 0) col.copy(DARK).lerp(WARM, day);
           else if (k === 1) col.copy(GLASS).lerp(LAMP, lampOn);
           else if (k === 3) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn);
+          else if (k === 4) col.setRGB(1, 0.03, 0.02);
+          else if (k === 6) col.copy(WARM);                                  // the lead's nose
           else col.copy(DARK).lerp(FAIRY[(k / 10 | 0) % FAIRY.length], Math.max(0.35, lampOn * (0.75 + 0.25 * Math.sin(elapsed * 1.7 + k * 0.37))));
           lampM.setColorAt(i, col);
         }
         lampM.instanceColor.needsUpdate = true;
         for (let i = 0; i < ws.nSpill; i++) spillMesh.setColorAt(i, col.setScalar(0.6 * lampOn * ws.spillK[i]));
-        for (let i = 0; i < ws.nPool; i++) poolMesh.setColorAt(i, col.setScalar(0.8 * lampOn));
+        for (let i = 0; i < ws.nPool; i++) poolMesh.setColorAt(i, col.setScalar(0.8 * lampOn * ws.poolK[i]));
         spillMesh.instanceColor.needsUpdate = poolMesh.instanceColor.needsUpdate = true;
       }
+      if (ws) runWorkshop(dt);
       runTrain(dt);
       this.panning = runTrip(dt);
       runDeer(dt);
