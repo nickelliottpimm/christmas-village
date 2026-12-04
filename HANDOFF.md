@@ -1,34 +1,32 @@
 # Handoff
 
-Branch: **`claude/workshop`**, pushed, **not merged** (`main` untouched). Round 1b: layout fixes. No animation.
+Branch: **`claude/workshop`**, pushed, **not merged** (`main` untouched). Round 2: elves and finishing. The 1b layout (`34e7645`) is recorded as approved in SCOPE.md.
 
 ## What changed
-1. **Angle.** Hall, sleigh, parcels, deer, elves, pines and tree are now aligned to the world axes like the village houses: two walls and the roof's depth show. The track, platform and plank crossing stay as they were.
-2. **Shadows.** The workshop's voxel mesh casts shadows like the village (hall, sleigh, deer, elves, lamps, tree, pines). Cost: **+1 draw call and about 26k triangles** in the shadow pass.
-3. **Sleigh.** Thin gold runners curling up at the front, struts under a raised floor (open air between runner and body), high back curling over, sides stepping down to a low front with a scroll, red body with gold only on the rims, a full tan sack with a red tie, lantern at the back.
-4. **Reindeer.** Three in a straight line in front of the sleigh, 15 units apart with open snow between, facing away; no lamp or tree near them.
-5. **Declutter.** Elves have clear snow round each (11+ units apart). One parcel group by the porch, one in the sleigh, one beside it; none below the track. Lamps: one by the path's end and one at the platform's far end, nothing in front of a window, door, deer or sleigh. Tree stands alone at the right. Striped pole on open snow right of the crossing.
-6. **Paths.** Irregular trodden snow in the village road's two colours (ragged 2x2 cells), door to sleigh, door to crossing, crossing to platform.
-7. **Night.** Warm strip along the roof's long eave, a warm wash and ground pool and lantern on the sleigh. No new real lights.
-8. **Foreground.** Frozen pond and three small pines in the lower third; still sparse.
-Hall size and the 20 s stop are unchanged. SCOPE.md updated. `tools/pan-check.js` now covers the workshop; `WS=1 node tools/crt-check.js` puts the CRT check on it.
+1. **Pole:** 12 high (was 24), moved up the screen beside the hall's gable end, off the elves' lanes and clear of windows. The two lamps are shorter too (post 7, was 13). Nothing tall in the foreground.
+2. **Roof:** speckle replaced by a few large calm snow patches and bands (slow value noise, biased to the crest); red clearly shows between. Porch roof the same.
+3. **Reindeer:** gold reins (sleigh to nearest deer, deer to deer), a faint warm pool under the team at night, and a bright red nose on the lead (now the farthest deer).
+4. **Pond:** the village's: clear oval of light ice, darker rim, no ragged edge.
+5. **Elves (animated):** 3 elves, same size, loop door -> sleigh -> door on a 16 s cycle, offset 0 / 5.3 / 10.6 s. Out of the door with a bright blue parcel held in front, down a lane, turn to the sleigh, set the parcel down (it stays; a pile of up to 3), back and in. Whole-unit steps along world axes at 8 units/s, a two-pose walk (left leg forward / right leg forward) every 3 units, exact quarter turns, climbs the sill and steps. Gold bows on the parcels are unlit so they read at night. Nothing allocated per frame.
+6. **Reindeer heads (cheap, done):** one instanced head mesh (the village deer's neck/head/antlers); each deer, on its own offset, looks ahead, turns left, ahead, turns right, ahead, lowers its head, ahead. Matrices change only at a change of pose. The nose follows the lead's head.
+SCOPE.md updated. New: `tools/workshop-sequence.js`, `window.__village.workshopClock(s)`.
 
 ## Checked
-- **Budget** (`tools/workshop-budget.js`, software GL): workshop stop **35 draw calls (34 without shadow pass), 244k triangles**; village **52 (39), 507k**. Round 1 was 34 and 218k.
-- **pan-check:** workshop at the stop 0 interior mismatches (day and night), 11 edge-band; arriving (x=630) 1 interior. Other places as last round (0 to 3). `handoff/pan-check.txt`.
-- **crt-check on the workshop:** 0 of 76,800 source pixels differ at 1280x720 and 1920x1080; the C key works live.
-- **4 trips:** heap 25.8, 26.0, 26.2, 26.1 MB (level); geometries 41, textures 6, programs 14 (no new shader); no console errors.
-- Looked at day, dusk, night, arriving, CRT squeezed 4:3 in colour: hall, sleigh, reindeer and elves read in each.
+- **Timing (simulated):** an elf is always out; every 20 s window holds 2 or 3 complete deliveries. Frame sequence of one delivery: `handoff/delivery/` and `handoff/delivery-sheet.png` (0.9 s apart, clock set, not waited for).
+- **Budget** (`tools/workshop-budget.js`): workshop stop **39 draw calls (38 without shadow pass), 244k triangles**; village **52 (39), 507k**. Round 1b was 35 (34). No new real lights (4), no new shader (moving parts use the village deer's compiled material).
+- **pan-check:** workshop at the stop 0 interior mismatches (day and night), arriving 1; other places as before. `handoff/pan-check.txt`.
+- **crt-check on the workshop (`WS=1`):** 0 of 76,800 source pixels differ at 1280x720 and 1920x1080; C key works live.
+- **4 trips:** heap 25.6, 25.8, 26.0, 25.9 MB (level), geometries 45 (the 4 new shared shapes), textures 6, programs 14, no console errors. Dwell at the workshop is 20 s.
+- Looked at day, dusk, night, arriving, CRT squeezed to 4:3 in colour.
 
 ## Not checked
-- Not on your TV or machine. **No frame-rate run this round** (last round's was too noisy to compare).
-- Stop is still 20 s; I confirmed that in round 1's trace and haven't changed it.
-- Reindeer are dark brown and thin at night (no warm light on them); they read as silhouettes.
-- The hall roof's snow-and-red stripes weren't checked for shimmer beyond the pan-check.
+- **Frame rate:** `tools/fps-check.js` ran in this container's software GL: trip woods/scene avg 26.4 fps (min 15.6), village 18 fps. These are container numbers (the village alone, untouched, reads 18), so they say nothing about your machine. Not on a TV.
+- Did not run for hours with the elves; the loop is a pure function of a clock and allocates nothing, but I haven't soaked it.
+- Elves at night are dark Lambert figures; only the bows and door pool light them.
 
 ## Questions for you
-- Elves at 4 x 9 voxels read as figures; do you want them bigger for the animation round?
-- Is the striped pole on the foreground side of the crossing right, or drop it?
-- Reindeer at night: add a faint warm pool under them?
+- All 3 elves share one palette (green tunic, red hat). A second colour needs an instance-colour shader variant that compiles on arrival (a possible hitch). Worth it?
+- Dropped parcels stay as a pile of 3 and never go into the sleigh. Want them loaded?
+- Is the lead's red nose bright enough at night against the dark pines (2.4 units, no halo)?
 
-Screenshots in `handoff/` (colour): `before-workshop-*` (round 1) and `workshop-*` (now): day, dusk, night, arriving, CRT stretched and squeezed 4:3.
+Screenshots in `handoff/` (colour): `workshop-*` (now: day, dusk, night, arriving, CRT stretched and squeezed 4:3), `before-round2-*` (end of 1b), `before-workshop-*` (round 1), `delivery/`.
