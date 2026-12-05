@@ -1287,7 +1287,7 @@ export function buildVillage(world) {
   const puffLife = i => (i < nHouse ? 6 : i < nHouse + STEAM ? 2.5 : 5);
   const puffAge = Float32Array.from({ length: nPuffs }, (_, i) => (i < nHouse ? (i % PUFFS) / PUFFS : i < nHouse + STEAM ? (i - nHouse) / STEAM : (i - nHouse - STEAM) / WS_PUFFS) * puffLife(i));
 
-  let lampOn = 0, elapsed = 0;
+  let lampOn = 0, elapsed = 0, still = false; // still: the test hook holds the lights' twinkle, so two shots can be compared
   const col = new THREE.Color();
   return {
     // test hooks: 'halt' parks the train at the halt; 'steep' parks it on the steepest part of the curve (right of
@@ -1338,7 +1338,7 @@ export function buildVillage(world) {
     deerState: () => herd.map(d => d.state),
     // test hook: set the workshop's clock (seconds); the elves' loop and the reindeers' heads follow it. Returns the clock, or null with no workshop
     workshopClock(c) { if (!ws) return null; if (c !== undefined) { ws.clock = c; ws.headK.fill(-1); runWorkshop(0); } return ws.clock; },
-    calm(on) { smoke.visible = !on; },
+    calm(on) { smoke.visible = !on; still = on; },
     update(t, dt) {
       elapsed += dt;
       for (let i = 0; i < winLevel.length; i++) {
@@ -1363,7 +1363,7 @@ export function buildVillage(world) {
       const lampWanted = t > 0.73 || t < 0.29;
       lampOn += ((lampWanted ? 1 : 0) - lampOn) * Math.min(1, dt * 4);
       for (let i = 0; i < fairyD.length; i++) {
-        const twinkle = 0.75 + 0.25 * Math.sin(elapsed * 1.7 + fairyD[i] * 2.1); // lit all day, dusk and night
+        const twinkle = 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + fairyD[i] * 2.1); // lit all day, dusk and night
         fairy.setColorAt(i, col.copy(DARK).lerp(FAIRY[fairyD[i] % FAIRY.length], twinkle));
       }
       fairy.instanceColor.needsUpdate = true;
@@ -1387,7 +1387,7 @@ export function buildVillage(world) {
           else if (k === 1) col.copy(GLASS).lerp(LAMP, lampOn);
           else if (k === 3) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn);
           else if (k === 4) col.setRGB(1, 0.03, 0.02);                                  // the lead's nose
-          else col.copy(DARK).lerp(FAIRY[(k / 10 | 0) % FAIRY.length], 0.75 + 0.25 * Math.sin(elapsed * 1.7 + k * 0.37));
+          else col.copy(DARK).lerp(FAIRY[(k / 10 | 0) % FAIRY.length], 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + k * 0.37));
           lampM.setColorAt(i, col);
         }
         lampM.instanceColor.needsUpdate = true;
