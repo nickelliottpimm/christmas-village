@@ -1,7 +1,7 @@
 // Santa's workshop at the stop (day, dusk, night, CRT squeezed to 4:3, safe area) and one frame while arriving.
 // usage (from the repo root, after npm run build): NODE_PATH=$(npm root -g) node tools/workshop-shots.js . handoff [quick]
 const { chromium } = require('playwright');
-const path = require('path');
+const path = require('path'), { execFileSync } = require('child_process');
 (async () => {
   const [repo, out, quick] = process.argv.slice(2);
   const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'] });
@@ -28,6 +28,7 @@ const path = require('path');
       }, [t, stage, safe]);
       await p.keyboard.press('Escape');
       await p.screenshot({ path: path.join(out, name + '.png'), timeout: 120000 });
+      if (query.includes('crt')) { const src = path.join(out, name + '.png'); execFileSync('python3', ['-c', `from PIL import Image; Image.open(${JSON.stringify(src)}).resize((960,720), Image.LANCZOS).save(${JSON.stringify(path.join(out, name + '-squeezed-4x3.png'))})`]); } // CRT mode squeezed back to 4:3
     }
     await p.close();
   };
@@ -35,7 +36,7 @@ const path = require('path');
   if (quick) { await run('', sz, [['workshop-day', 0.5, 'stop']]); }
   else {
     await run('', sz, [['workshop-day', 0.5, 'stop'], ['workshop-dusk', 0.745, 'same'], ['workshop-night', 0.92, 'same'], ['workshop-arriving', 0.5, 'arriving']]);
-    await run('?crt=1', { width: 1280, height: 720 }, [['workshop-crt-day', 0.5, 'stop'], ['workshop-crt-night', 0.92, 'same']]);
+    await run('?crt=1', { width: 1280, height: 720 }, [['workshop-crt-day', 0.5, 'stop'], ['workshop-crt-dusk', 0.745, 'same'], ['workshop-crt-night', 0.92, 'same']]);
   }
   console.log('errors:', JSON.stringify(errs));
   await b.close();

@@ -121,14 +121,20 @@ function segDist(px, pz, pts) {
 }
 
 // stepped glow textures (hard edged, no real light needed). shape: 'disc' round pool;
-// 'spill' half-disc whose bright edge sits against a wall (last row); 'wall' bright at the top, fading down
+// 'spill' half-disc whose bright edge sits against a wall (last row); 'wall' bright at the top, fading down;
+// 'discSoft', 'poolSoft', 'wallSoft': the same three, fading to nothing at every edge (the workshop's)
 function glowTexture(shape) {
   const n = 16, data = new Uint8Array(n * n * 4);
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     const d = shape === 'disc' ? Math.hypot(x - 7.5, y - 7.5) / 8
       : shape === 'spill' ? Math.hypot((x - 7.5) / 8, (n - 0.5 - y) / n)
+      : shape === 'discSoft' ? Math.hypot(x - 7.5, y - 7.5) / 7.5
+      : shape === 'poolSoft' ? Math.hypot((x - 7.5) / 7.5, (n - 0.5 - y) / (n - 1))
+      : shape === 'wallSoft' ? Math.hypot((x - 7.5) / 7.5, (n - 0.5 - y) / n * 0.95)
       : (n - 0.5 - y) / n * 0.95 + Math.abs(x - 7.5) / 40;
-    const a = d < 0.45 ? 1 : d < 0.75 ? 0.55 : d < 1 ? 0.25 : 0;
+    // the soft shapes reach nothing at their outer rows and columns, so no plane shows a straight cut edge
+    const a = shape.endsWith('Soft') ? (d < 0.4 ? 1 : d < 0.62 ? 0.7 : d < 0.82 ? 0.4 : d < 1 ? 0.18 : 0)
+      : d < 0.45 ? 1 : d < 0.75 ? 0.55 : d < 1 ? 0.25 : 0;
     data.set([255, 168, 70, Math.round(a * 255)], (y * n + x) * 4);
   }
   const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
@@ -490,7 +496,7 @@ export function buildVillage(world) {
   }
 
   /* ---------- Christmas market: big lit tree (its own mesh, so it can glow), 4 stalls, corner lamps ---------- */
-  let treeMat;
+  let treeMat, TREE;
   {
     const tv = new Vox(), rim = new Map(); // tier -> exposed rim cells the camera sees
     tv.box(PX - 1, 0, PZ - 1, PX, 2, PZ, C.trunk);
@@ -515,6 +521,7 @@ export function buildVillage(world) {
     // bulbs spread evenly round each tier's rim (in angle order), every 2nd cell on the wide lower tiers,
     // sparser higher up; each sits clear of its neighbours so it reads on its own against the dark green
     let n = 0;
+    const f0 = fairyM.length;
     for (const [k, cells] of rim) {
       const every = k >= 3 ? 2 : 3;
       cells.sort((a, b) => a[3] - b[3]).forEach(([x, yy, z], i) => {
@@ -527,6 +534,8 @@ export function buildVillage(world) {
     treeMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: new THREE.Color(0x000000) });
     const m = tv.mesh(treeMat);
     village.add(m);
+    // what the workshop's copy shares: the needles' geometry and material, the bulbs' positions and phases, the star's height
+    TREE = { px: PX, pz: PZ, geo: m.geometry, mat: treeMat, fairy: fairyM.slice(f0), fairyD: fairyD.slice(f0), starY: y + 1 };
     // no glow pool at its foot; its real light stands out in the square, so it lights the cobbles, not the needles
     realLight(new THREE.Vector3(PX + 9, 10, PZ + 9), 55, 22);
 
@@ -763,6 +772,8 @@ export function buildVillage(world) {
   const spills = instanced(new THREE.PlaneGeometry(1, 1), additive(glowTexture('wall')), spillM);
   const pools = instanced(new THREE.PlaneGeometry(1, 1), additive(glowTexture('spill')), poolM);
   const lampPoolMat = additive(glowTexture('disc'));
+  // the workshop's glows: same material kind (so no new program), soft-edged textures
+  const wsSpillMat = additive(glowTexture('wallSoft')), wsPoolMat = additive(glowTexture('poolSoft')), wsDiscMat = additive(glowTexture('discSoft'));
   const lampPools = instanced(new THREE.PlaneGeometry(1, 1), lampPoolMat, lampPoolM);
   lampPools.instanceColor = null;
   const fairy = instanced(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), fairyM);
@@ -947,6 +958,7 @@ export function buildVillage(world) {
     const a = hash(ix, iy, sd), b = hash(ix + 1, iy, sd), c = hash(ix, iy + 1, sd), d = hash(ix + 1, iy + 1, sd);
     return (a + (b - a) * ux) * (1 - uy) + (c + (d - c) * ux) * uy;
   };
+  const TEAM_RX = 50, TEAM_RY = 38;                                                 // the reindeer's clearing, screen units about the middle deer
   const CLEARINGS = [[225, -2, 24], [505, -60, 27], [835, 30, 25], [1110, -58, 28]]; // X, sy, radius (screen units)
   const STANDS = [[320, 24], [920, 24]];                                            // X, height above the line; 90 x 56 ellipse
   const STAND_RX = 45, STAND_RY = 28, STAND_N = 12, SEP_X = 15, SEP_Y = 18; // ~12 dead trees; silhouettes kept apart by an ellipse of 15 x 18 units
@@ -979,6 +991,8 @@ export function buildVillage(world) {
       if (scene && !legacy) { // the workshop's clearing: open snow in an ellipse, a quiet foreground, dense pines round and behind
         const dx = jx - WS_X, ex = dx / 66, ey = (jy - (WS_Y + 30)) / 44;
         if (ex * ex + ey * ey < 1) continue;
+        const [tx, ty2] = wsScreen(1, DEER_ZC[1]), tex = (jx - WS_X - tx) / TEAM_RX, tey = (jy - ty2) / TEAM_RY; // open snow all round the reindeer team
+        if (tex * tex + tey * tey < 1) continue;
         if (jy < ty - 18 && Math.abs(dx) < 80) continue;
         if (hash(X, sy, 56) >= (Math.abs(dx) < 120 ? 0.9 : 0.1 + 0.92 * smooth(CLUMP_LO, CLUMP_HI, vnoise(jx, jy, 38, 61)))) continue;
       } else if (!scene && !legacy) {
@@ -1041,7 +1055,6 @@ export function buildVillage(world) {
       turnY(wH, 1, 1, 0, DEER_ZC[i] + 1);
       wH.multiply(wT.makeTranslation(2.5, 6, 0)).multiply(wT.makeRotationY(HEAD_PAT[k][0])).multiply(wT.makeRotationZ(HEAD_PAT[k][1])).multiply(wT.makeTranslation(-2.5, -6, 0));
       w.headM.setMatrixAt(i, wH); w.headM.instanceMatrix.needsUpdate = true;
-      if (i === 2) { wH.multiply(wT.makeTranslation(6.2, 8.8, 0)).scale(wS.set(2.4, 2.4, 2.4)); w.lampM.setMatrixAt(w.noseIdx, wH); w.lampM.instanceMatrix.needsUpdate = true; }
     }
   }
   const [WS_OX, WS_OZ] = Gf(WS_X, 0).map(Math.round);
@@ -1103,8 +1116,8 @@ export function buildVillage(world) {
       if (bars) { const mz = (z0 + z1) >> 1, my = (y0 + y1) >> 1; for (let y = y0; y <= y1; y++) v.set(xf, y, mz, C.timber); for (let z = z0; z <= z1; z++) v.set(xf, my, z, C.timber); }
       light(lm(xf - 0.7, (y0 + y1 + 1) / 2, (z0 + z1 + 1) / 2, 0.3, y1 - y0 + 1, z1 - z0 + 1), 0);
       const w = z1 - z0 + 1, zc = (z0 + z1 + 1) / 2;
-      spill(lm(xf + 1.1, (y0 - 1) / 2 + 1, zc, w + 4, y0 + 1, 1, Math.PI / 2));
-      pool(lm(xf + 4.5, 0.35, zc, 10, w + 6, 1, 0, -Math.PI / 2));
+      spill(lm(xf + 1.1, (y0 - 1) / 2 + 1, zc, w + 8, y0 + 1, 1, Math.PI / 2));
+      pool(lm(xf + 5, 0.35, zc, w + 8, 8, 1, Math.PI / 2, -Math.PI / 2));    // bright edge on the wall's foot (-x), fading out over 8
     };
     const opZ = (x0, x1, y0, y1, zf, bars) => {
       for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { v.del(x, y, zf); v.del(x, y, zf - 1); }
@@ -1113,8 +1126,8 @@ export function buildVillage(world) {
       if (bars) { const mx = (x0 + x1) >> 1, my = (y0 + y1) >> 1; for (let y = y0; y <= y1; y++) v.set(mx, y, zf, C.timber); for (let x = x0; x <= x1; x++) v.set(x, my, zf, C.timber); }
       light(lm((x0 + x1 + 1) / 2, (y0 + y1 + 1) / 2, zf - 0.7, x1 - x0 + 1, y1 - y0 + 1, 0.3), 0);
       const w = x1 - x0 + 1, xc = (x0 + x1 + 1) / 2;
-      spill(lm(xc, (y0 - 1) / 2 + 1, zf + 1.1, w + 4, y0 + 1));
-      pool(lm(xc, 0.35, zf + 4.5, w + 6, 10, 1, 0, -Math.PI / 2));
+      spill(lm(xc, (y0 - 1) / 2 + 1, zf + 1.1, w + 8, y0 + 1));
+      pool(lm(xc, 0.35, zf + 5, w + 8, 8, 1, 0, -Math.PI / 2));
     };
     opX(-3, 2, 6, 12, HX1, true); opX(28, 33, 6, 12, HX1, true);               // the long wall, either side of the porch
     opZ(-34, -30, 6, 12, HZ1, true); opZ(-20, -16, 6, 12, HZ1, true);           // the gable end
@@ -1145,7 +1158,7 @@ export function buildVillage(world) {
     for (const [z0, z1] of [[DZ0 - 4, DZ0 - 3], [DZ1 + 3, DZ1 + 4]]) v.box(PX1 + 1, 2, z0, PX1 + 5, DY1, z1, C.door); // leaves swung out
     v.box(PX1 + 1, 0, DZ0 - 2, PX1 + 3, 0, DZ1 + 2, C.stone2); v.box(PX1 + 1, 1, DZ0 - 1, PX1 + 1, 1, DZ1 + 1, C.stone2); // steps
     light(lm(PX1 - 0.7, (2 + DY1 + 1) / 2, PZ, 0.3, DY1 - 1, 8), 3);
-    pool(lm(PX1 + 8, 0.35, PZ, 14, 20, 1, 0, -Math.PI / 2));
+    pool(lm(PX1 + 4 + 7, 0.35, PZ, 12, 14, 1, Math.PI / 2, -Math.PI / 2));            // starts at the foot of the steps (x = PX1 + 4), between the door leaves
     // sign board over the door, and a gold star on the gable
     v.box(PX1 + 1, WH + 1, PZ - 5, PX1 + 1, WH + 3, PZ + 4, C.cream);
     v.box(PX1 + 1, WH + 1, PZ - 5, PX1 + 1, WH + 1, PZ + 4, C.gold); v.box(PX1 + 1, WH + 3, PZ - 5, PX1 + 1, WH + 3, PZ + 4, C.gold);
@@ -1160,9 +1173,11 @@ export function buildVillage(world) {
     {
       const n = new THREE.Vector3(Math.SQRT1_2, Math.SQRT1_2, 0), up = new THREE.Vector3(-Math.SQRT1_2, Math.SQRT1_2, 0);
       const yAx = up.clone().negate(), xAx = new THREE.Vector3().crossVectors(yAx, n);
-      const m = new THREE.Matrix4().makeBasis(xAx, yAx, n).scale(new THREE.Vector3(HZ1 - HZ0 + 4, 7, 1));
-      m.setPosition(RX1 - 2.6, WH + 2.9, (HZ0 + HZ1) / 2 + 0.5);
-      spill(m, 0.95);
+      for (const [za, zb] of [[HZ0 - 1, PZ - PW - 2], [PZ + PW + 2, HZ1 + 2]]) { // either side of the porch's gable, which would cut a long strip
+        const m = new THREE.Matrix4().makeBasis(xAx, yAx, n).scale(new THREE.Vector3(zb - za, 7, 1));
+        m.setPosition(RX1 - 2.6, WH + 2.9, (za + zb) / 2);
+        spill(m, 0.95);
+      }
     }
 
     /* paths: from the door past the sleigh, and along to the plank crossing and the platform's end */
@@ -1207,7 +1222,6 @@ export function buildVillage(world) {
     SB(1, 1, 16, 18, 7, 7, C.iron);                                                                    // lantern post at the back
     light(lm(SXL + 7.5, 19.5, SZ0 - 0.5, 3, 3, 3), 1);
     discs.push(lm(SXL + 4, 0.4, SZ0 - 12, 14, 32, 1, 0, -Math.PI / 2));                               // warm on the snow round it
-    spill(lm(SXL + 8.1, 5.5, SZ0 - 12, 24, 6, 1, Math.PI / 2), 0.3);                                   // warm on its side
 
     /* three reindeer in a line in front of the sleigh (the village's shapes), facing -z. Only bodies and legs are here;
        the heads are one instanced mesh (below), so they can lift and turn. Gold reins join them to the sleigh. */
@@ -1220,23 +1234,12 @@ export function buildVillage(world) {
     for (const zc of DEER_ZC) deer(zc);
     v.box(0, 5, -44, 0, 5, -42, C.gold); v.box(0, 6, -41, 0, 6, -39, C.gold); v.box(0, 7, -38, 0, 7, -36, C.gold); v.set(0, 8, -35, C.gold); // up to the dash
     v.box(0, 5, -59, 0, 5, -51, C.gold); v.box(0, 5, -74, 0, 5, -66, C.gold);                                         // deer to deer
-    poolL.push(lm(1, 0.35, -62, 17, 50, 1, 0, -Math.PI / 2)); poolK.push(0.7);                                         // a faint warm pool under the team at night
-    light(lm(1, 8, -80, 2, 2, 2), 4);                                                                                    // the lead's red nose (moved with its head)
-    const noseIdx = lights.length - 1;
+    for (const zc of DEER_ZC) discs.push(lm(1.5, 0.4, zc, 14, 15, 1, 0, -Math.PI / 2));                                // a faint warm oval under each deer at night
 
-    /* a short striped pole, a small decorated tree standing alone, two low lamps */
+    /* a short striped pole, the market tree standing alone (its lit star is below, with the other lamps), two low lamps */
     { const px = -6, pz = -10; for (let y = 0; y < 12; y++) v.box(px, y, pz, px + 1, y, pz + 1, ((y >> 1) & 1) ? C.cream : C.red); v.box(px - 1, 12, pz - 1, px + 2, 13, pz + 2, C.gold); } // short, above the line by the door, clear of the elves' lanes
-    {
-      const [TX, TZ] = WL(44, 0);
-      v.box(TX - 1, 0, TZ - 1, TX, 3, TZ, C.trunk);
-      for (let t = 0; t < 3; t++) {
-        const y0 = 3 + t * 4, r = 6 - t * 2;
-        for (let y = 0; y < 4; y++) { const rr = Math.max(1, r - Math.floor(y * 0.9)); v.box(TX - rr, y0 + y, TZ - rr, TX + rr - 1, y0 + y, TZ + rr - 1, (x, yy, z) => (hash(x, z + yy, 3) < 0.35 ? C.pine : C.pine2)); }
-        if (t) for (let k = 0; k < 5; k++) { const a = hash(t, k, 4) * 6.28; v.set(Math.round(TX + Math.cos(a) * (r - 1)), y0 + 1, Math.round(TZ + Math.sin(a) * (r - 1)) + 1, [C.red, C.gold, C.elfBlue][k % 3]); }
-      }
-      v.box(TX - 1, 15, TZ - 1, TX, 18, TZ, C.gold); v.box(TX - 3, 16, TZ - 1, TX + 2, 17, TZ, C.gold);
-      for (let k = 0; k < 8; k++) { const a = k * 0.8 + 0.3, r = 5 - (k >> 1) * 1.2, y = 4 + k * 1.3 | 0; light(lm(TX + Math.cos(a) * r, y + 1, TZ + Math.sin(a) * r + 1.2, 1.4, 1.4, 1.4), 2 + 10 * k); }
-    }
+    const WT = WL(46, -8);                                                                                      // the tree's foot (local x, z): right of the door, clear of the team
+    light(lm(WT[0], TREE.starY, WT[1], 2, 2, 2), 3);                                                             // the star, lit day and night
     const lamp = (x, z) => {
       v.box(x, 0, z, x + 1, 7, z + 1, C.post); v.box(x - 1, 8, z - 1, x + 2, 8, z + 2, C.post); v.box(x - 1, 12, z - 1, x + 2, 12, z + 2, C.snow);
       light(lm(x + 1, 10, z + 1, 3, 3, 3), 1);
@@ -1266,16 +1269,21 @@ export function buildVillage(world) {
     const lampM = new THREE.InstancedMesh(wsBox, windows.material, lights.length);
     lights.forEach((m, i) => { lampM.setMatrixAt(i, m); lampM.setColorAt(i, DARK); });
     lampM.frustumCulled = false; wg.add(lampM);
-    const spillMesh = new THREE.InstancedMesh(windows.geometry, spills.material, spillL.length);
-    const poolMesh = new THREE.InstancedMesh(windows.geometry, pools.material, poolL.length);
+    const spillMesh = new THREE.InstancedMesh(windows.geometry, wsSpillMat, spillL.length);
+    const poolMesh = new THREE.InstancedMesh(windows.geometry, wsPoolMat, poolL.length);
     spillL.forEach((m, i) => { spillMesh.setMatrixAt(i, m); spillMesh.setColorAt(i, DARK); });
     poolL.forEach((m, i) => { poolMesh.setMatrixAt(i, m); poolMesh.setColorAt(i, DARK); });
     spillMesh.frustumCulled = poolMesh.frustumCulled = false; wg.add(spillMesh, poolMesh);
-    const discMesh = instanced(windows.geometry, lampPoolMat, discs); discMesh.instanceColor = null; wg.add(discMesh);
+    const discMesh = instanced(windows.geometry, wsDiscMat, discs); discMesh.instanceColor = null; wg.add(discMesh);
+    // the market tree: the village's needles (shared geometry and material), moved here, with its bulbs and star
+    const treeMesh = new THREE.Mesh(TREE.geo, TREE.mat); treeMesh.position.set(WT[0] - TREE.px, 0, WT[1] - TREE.pz); wg.add(treeMesh);
+    const tOff = new THREE.Matrix4().makeTranslation(WT[0] - TREE.px, 0, WT[1] - TREE.pz), tFair = new THREE.InstancedMesh(fairy.geometry, fairy.material, TREE.fairy.length);
+    TREE.fairy.forEach((m, i) => { tFair.setMatrixAt(i, m.clone().premultiply(tOff)); tFair.setColorAt(i, DARK); });
+    tFair.frustumCulled = false; wg.add(tFair);
     const mk = (geo, n) => { const m = new THREE.InstancedMesh(geo, deerMat, n); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; wg.add(m); return m; };
     const headM = mk(HEAD_GEO, 3);
     g.add(wg);
-    ws = { lampM, kinds, spillMesh, poolMesh, spillK, poolK, nSpill: spillL.length, nPool: poolL.length, headM, noseIdx,
+    ws = { lampM, kinds, spillMesh, poolMesh, spillK, poolK, nSpill: spillL.length, nPool: poolL.length, headM, tree: { mesh: tFair, d: TREE.fairyD },
       clock: 0, headK: [-1, -1, -1] };
     runWorkshop(0);
     for (let k = 0; k < WS_PUFFS; k++) smokeAt.toArray(puffO, (nHouse + STEAM + k) * 3);
@@ -1677,7 +1685,7 @@ export function buildVillage(world) {
       }
       fairy.instanceColor.needsUpdate = true;
       bulbMat.color.copy(GLASS).lerp(LAMP, lampOn);
-      lampPoolMat.color.setScalar(lampOn * 0.45);
+      lampPoolMat.color.setScalar(lampOn * 0.45); wsDiscMat.color.copy(lampPoolMat.color);
       for (const l of lampLights) l.intensity = lampOn * l.userData.power;
       for (let i = 0; i < glowM.length; i++) {
         const k = glowKind[i];
@@ -1696,7 +1704,6 @@ export function buildVillage(world) {
           if (k === 0) col.copy(DARK).lerp(WARM, day);
           else if (k === 1) col.copy(GLASS).lerp(LAMP, lampOn);
           else if (k === 3) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn);
-          else if (k === 4) col.setRGB(1, 0.03, 0.02);                                  // the lead's nose
           else if (k === 5) col.copy(DARK).lerp(WARM, 0.45 + 0.35 * lampOn);            // the station's lit inside, seen through its open end
           else col.copy(DARK).lerp(FAIRY[(k / 10 | 0) % FAIRY.length], 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + k * 0.37));
           lampM.setColorAt(i, col);
@@ -1705,6 +1712,11 @@ export function buildVillage(world) {
         for (let i = 0; i < lit.nSpill; i++) spillMesh.setColorAt(i, col.setScalar(0.6 * lampOn * lit.spillK[i]));
         for (let i = 0; i < lit.nPool; i++) poolMesh.setColorAt(i, col.setScalar(0.8 * lampOn * lit.poolK[i]));
         spillMesh.instanceColor.needsUpdate = poolMesh.instanceColor.needsUpdate = true;
+      }
+      if (ws) { // the workshop's copy of the market tree: its bulbs twinkle as the village's do, all day
+        const { mesh, d } = ws.tree;
+        for (let i = 0; i < d.length; i++) mesh.setColorAt(i, col.copy(DARK).lerp(FAIRY[d[i] % FAIRY.length], 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + d[i] * 2.1)));
+        mesh.instanceColor.needsUpdate = true;
       }
       if (ws) runWorkshop(dt);
       runTrain(dt);
