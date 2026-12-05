@@ -13,7 +13,7 @@ const path = require('path'), fs = require('fs'), { execFileSync } = require('ch
     const p = await b.newPage({ viewport: size });
     p.on('pageerror', e => errs.push(String(e)));
     p.on('console', m => { if (m.type() === 'error' && !/GL Driver Message/.test(m.text())) errs.push(m.text()); });
-    await p.goto(`file://${path.resolve(repo)}/dist/index.html${query}`);
+    await p.goto(`file://${path.resolve(repo)}/dist/index.html${query || (process.env.ZOOM ? '?zoom=' + process.env.ZOOM : '')}`);
     await p.waitForFunction(() => window.__village);
     await p.addStyleTag({ content: 'nav{display:none!important}' });
     await p.evaluate(() => { const v = window.__village; v.pause(true); v.drift(false); v.train('none'); v.trip('seaside'); });

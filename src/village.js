@@ -57,7 +57,7 @@ const Gf = (sx, sy) => { const v = sx / SXK, u = (-7 * CY - sy) / K; return [(u 
    the open end faces the arriving train at +z. SEA_OX, SEA_OZ is the open end's centre (whole units); the bend's
    start is worked out from it so the line meets that point exactly. */
 const SEA_XC = 690;
-const [SEA_OX, SEA_OZ] = Gf(SEA_XC - 30, -13).map(Math.round);
+const [SEA_OX, SEA_OZ] = Gf(SEA_XC - 36, 6).map(Math.round);                     // the open end, about (-36, +6) from the view's centre
 const SEA_LS = 58;                                                                 // the station's length along the track
 const SEA_X1 = SXK * (SEA_OX - SEA_OZ), SEA_Y1 = -7 * CY - (SEA_OX + SEA_OZ) * K;  // screen position of the open end
 const SEA_XB = SEA_X1 - (SEA_Y1 + 22) * 4;                                         // the bend starts here (level -22, easing to slope 0.5)
@@ -65,9 +65,21 @@ const seaSy = X => X <= SEA_XB ? tripSy(X) : X < SEA_X1 ? TRACK_RIGHT + 0.5 * (X
 // the coast, in screen units from the view's centre: a stepped shore (bands of 12, jogs of 4), a rocky point with
 // the lighthouse, the sea beyond. Used by the ground, the woods (nothing in the water) and the scene.
 const seaStep = sy => 4 * Math.round((hash(Math.floor((sy + 90) / 12), 7) - 0.5) * 3);
-const shoreRel = sy => 29 + seaStep(sy);
+const rag = (a, b, sd) => hash(Math.floor(a / 6), Math.floor(b / 6), sd) - 0.5;   // blocky ragged edges, in bands of 6
+const coveK = sy => smooth(-58, -50, sy) * (1 - smooth(-14, -6, sy));          // the cove, lower right: the shore pulled in by 14
+const shoreRel = sy => (sy > 14 ? 41 : 30) + seaStep(sy) - 14 * coveK(sy);     // x of the shore; further out under the cliffs
 const onPoint = (rx, sy) => (rx < 74 && ((rx - 59) / 15) ** 2 + ((sy - 10) / 11) ** 2 < 1) || (rx < 59 && Math.abs(sy - 10) < 6);
-const inSea = (rx, sy) => rx > shoreRel(sy) && !onPoint(rx, sy);
+// the cliffs: a headland along the coast from sy ~24 up and off the top edge, and a spur on along the top for widescreen.
+// A low terrace on the landward sides, the high cap inside; the faces drop straight into the sea.
+const spurAt = (rx, sy) => rx > 38 && sy > 54 + 4 * rag(rx, 0, 44);
+const headAt = (rx, sy) => rx > 22 + 8 * rag(sy, 0, 42) && sy > 19 + 6 * rag(rx, 0, 41) && rx < shoreRel(sy) && !onPoint(rx, sy);
+const cliffAt = (rx, sy) => {
+  const sp = spurAt(rx, sy);
+  if (!sp && !headAt(rx, sy)) return 0;
+  const cap = sp ? sy > 60 + 4 * rag(rx, 0, 44) : rx > 28 + 8 * rag(sy, 0, 42) && sy > 25 + 6 * rag(rx, 0, 41), q = hash(Math.floor(rx / 4), Math.floor(sy / 4), 43);
+  return cap ? 12 + Math.floor(q * 3) : 6 + Math.floor(q * 2);
+};
+const inSea = (rx, sy) => rx > shoreRel(sy) && !onPoint(rx, sy) && !spurAt(rx, sy);
 
 function makeLine(syOf, xEnd) {
   const pts = [], s = [];
@@ -978,7 +990,7 @@ export function buildVillage(world) {
   }
   // keep-clear boxes at the coast (screen units from the view's centre): the station and its approach, the cabin's
   // opening, the lighthouse's point, the jetty's shore. [x0, x1, y0, y1]
-  const SEA_QUIET = [[-50, 28, -32, 42], [-62, -26, 14, 44], [28, 80, -52, 30]];
+  const SEA_QUIET = [[-52, 24, -6, 58], [-58, 62, -70, -8], [14, 100, -20, 80]]; // the station and its approach, the fishing village and jetty, the cliffs and lighthouse
   const seaQuiet = (rx, sy) => SEA_QUIET.some(([a, b, c, d]) => rx > a && rx < b && sy > c && sy < d);
   const CLUMP_LO = 0.31, CLUMP_HI = 0.50;                                           // noise range between gap and clump
   function plantChunk(i, legacy = false, kind = trip.kind) {
@@ -1005,7 +1017,7 @@ export function buildVillage(world) {
         if (sea) { // thinning toward the shore; nothing in the water, nor round the station, the cabin and the jetty
           const rx = jx - SEA_XC;
           keep *= 1 - 0.86 * smooth(-200, 10, rx);
-          if (inSea(rx + 5, jy) || onPoint(rx + 5, jy) || seaQuiet(rx, jy)) keep = 0;
+          if (inSea(rx + 5, jy) || onPoint(rx + 5, jy) || cliffAt(rx + 5, jy) || spurAt(rx + 5, jy) || seaQuiet(rx, jy)) keep = 0;
         }
         if (hash(X, sy, 56) >= keep) continue;
       }
@@ -1342,7 +1354,7 @@ export function buildVillage(world) {
     const pos = [], nor = [], col = [], idx = [], c = new THREE.Color();
     const pm = (a, n) => ((a % n) + n) % n;
     const rel = (i, j) => { const x = i * 2 + 1, z = j * 2 + 1; return [(x - z) * SXK - SEA_XC, -7 * CY - (x + z) * K]; };
-    const RX0 = SEA_Q - SEA_XC - 4, RX1 = SEA_FAR - SEA_XC + 4, SY0 = -100, SY1 = 92;
+    const RX0 = SEA_Q - SEA_XC - 4, RX1 = SEA_FAR - SEA_XC + 48, SY0 = -100, SY1 = 92; // out to rx ~128: the cliffs carry on for widescreen
     const box = [[RX0, SY0], [RX1, SY0], [RX1, SY1], [RX0, SY1]].map(([a, b]) => Gf(SEA_XC + a, b));
     const i0 = Math.floor(Math.min(...box.map(p => p[0])) / 2) - 1, i1 = Math.ceil(Math.max(...box.map(p => p[0])) / 2) + 1;
     const j0 = Math.floor(Math.min(...box.map(p => p[1])) / 2) - 1, j1 = Math.ceil(Math.max(...box.map(p => p[1])) / 2) + 1;
@@ -1352,7 +1364,10 @@ export function buildVillage(world) {
         if (Math.max(Math.abs(a), Math.abs(b)) === r && isSea(i + a, j + b) === want) return r;
       return 3;
     };
-    const H = (i, j) => isSea(i, j) ? SEA_Y : 0;
+    const HL = (i, j) => { const [rx, sy] = rel(i, j); return cliffAt(rx, sy); };   // headland height of a land cell, 0 on the flat
+    const H = (i, j) => isSea(i, j) ? SEA_Y : HL(i, j);
+    const nearCliff = (i, j) => { for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) if (!isSea(i + a, j + b) && HL(i + a, j + b) > 0) return true; return false; };
+    const LAYER = [C.cliff, C.cliff2, C.cliff3, C.cliff2, C.stone2];              // strata of the rock face, bands of 3, ragged cell by cell
     const quad = (pts, n, color) => {
       const base = pos.length / 3;
       c.set(color);
@@ -1362,10 +1377,13 @@ export function buildVillage(world) {
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
       const [rx, sy] = rel(i, j);
       if (rx < RX0 || rx > RX1 || sy < SY0 || sy > SY1) continue;
-      const sea = isSea(i, j), h = sea ? SEA_Y : 0, x0 = i * 2, z0 = j * 2, x1 = x0 + 2, z1 = z0 + 2, r = hash(i, j, 5), cp = hash(pm(i, 64), pm(j, 64), sea ? 5 : 0);
+      const sea = isSea(i, j), hl = sea ? 0 : HL(i, j), h = sea ? SEA_Y : hl, x0 = i * 2, z0 = j * 2, x1 = x0 + 2, z1 = z0 + 2, r = hash(i, j, 5), cp = hash(pm(i, 64), pm(j, 64), sea ? 5 : 0);
       let color;
-      if (sea) { const d = near(i, j, false); color = d === 1 ? C.shallow : d === 2 ? (r < 0.5 ? C.shallow : C.sea2) : cp < 0.22 ? C.sea2 : C.sea; }
-      else {
+      if (sea) { const d = near(i, j, false), cf = d < 3 && nearCliff(i, j); color = d === 1 ? (cf ? C.surf : C.shallow) : d === 2 ? (r < (cf ? 0.6 : 0.5) ? (cf ? C.surf : C.shallow) : C.sea2) : cp < 0.22 ? C.sea2 : C.sea; } // a pale ring at the cliffs' foot
+      else if (hl) {   // the cliff's top: snow, rock showing at the edges
+        const edge = H(i + 1, j) < h || H(i, j + 1) < h || H(i - 1, j) < h || H(i, j - 1) < h;
+        color = edge ? (r < 0.45 ? C.cliff3 : r < 0.75 ? C.snow2 : C.snow) : r < 0.14 ? C.snow2 : C.snow;
+      } else {
         const d = near(i, j, true), pt = onPoint(rx, sy);
         if (d === 1) color = r < 0.3 ? C.snow2 : [C.stone, C.stone2, C.ballast][Math.floor(hash(i, j, 6) * 3)];            // the pebble edge, snowy in patches
         else if (d === 2) color = r < 0.62 ? C.snow : r < 0.8 ? C.snow2 : [C.stone2, C.ballast][Math.floor(hash(i, j, 6) * 2)];
@@ -1373,8 +1391,21 @@ export function buildVillage(world) {
         else color = cp < 0.14 ? C.snow2 : C.snow;                                                                         // the same cells as the snow quad
       }
       quad([[x0, h, z1], [x1, h, z1], [x1, h, z0], [x0, h, z0]], [0, 1, 0], color);
-      if (H(i + 1, j) < h) quad([[x1, H(i + 1, j), z1], [x1, H(i + 1, j), z0], [x1, h, z0], [x1, h, z1]], [1, 0, 0], r < 0.5 ? C.stone2 : C.rim);
-      if (H(i, j + 1) < h) quad([[x0, H(i, j + 1), z1], [x1, H(i, j + 1), z1], [x1, h, z1], [x0, h, z1]], [0, 0, 1], r < 0.5 ? C.stone2 : C.rim);
+      for (const [nx, nz] of [[1, 0], [0, 1]]) {
+        const lo = H(i + nx, j + nz);
+        if (lo >= h) continue;
+        if (!hl) { // the sea's low bank
+          if (nx) quad([[x1, lo, z1], [x1, lo, z0], [x1, h, z0], [x1, h, z1]], [1, 0, 0], r < 0.5 ? C.stone2 : C.rim);
+          else quad([[x0, lo, z1], [x1, lo, z1], [x1, h, z1], [x0, h, z1]], [0, 0, 1], r < 0.5 ? C.stone2 : C.rim);
+          continue;
+        }
+        for (let y0 = lo; y0 < h;) { // a cliff face in strata
+          const y1 = Math.min(h, (Math.floor(y0 / 3) + 1) * 3), b = Math.floor(y0 / 3), lc = LAYER[(b + (hash(i, j, b + 20) < 0.28 ? 1 : 0) + 8) % LAYER.length];
+          if (nx) quad([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [1, 0, 0], lc);
+          else quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1], lc);
+          y0 = y1;
+        }
+      }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -1392,30 +1423,29 @@ export function buildVillage(world) {
     const lights = [], kinds = [], spillL = [], spillK = [], poolL = [], poolK = [], discs = [];
     const light = (m, kind) => { lights.push(m); kinds.push(kind); };
     const spill = (m, k = 1) => { spillL.push(m); spillK.push(k); };
-    const pool = m => { poolL.push(m); poolK.push(1); };
+    const pool = (m, k = 1) => { poolL.push(m); poolK.push(k); };
     const stone = (x, y, z) => ((x * 7 + z * 3 + y) & 3) === 0 ? C.stone2 : C.stone;
     const snowAt = (x, z) => hash(x, z, 3) < 0.18 ? C.snow2 : C.snow;
     const wp = (rx, ry) => Gf(SEA_XC + rx, ry).map(Math.round);
     const cell = (x, z, col, h = 0.3) => parts.push(colorBox(2, h, 2, col, new THREE.Matrix4().makeTranslation(x + 1, h / 2, z + 1)));
-    // an opening in a 2-thick wall, trimmed in cream, with a lit pane inside it (opaque: nothing is seen through it).
-    // X: in a +x wall whose outer layer is xf; Z: in a +z wall whose outer layer is zf. Wall spill and a pool on the snow.
-    const opX = (z0, z1, y0, y1, xf, pools = true) => {
+    // the station's windows: trimmed in cream, a dim lit pane (opaque), a small quiet pool on the snow. No wall wash.
+    const stWin = (z0, z1, y0, y1, xf) => {
       for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) { v.del(xf, y, z); v.del(xf - 1, y, z); }
       for (let z = z0 - 1; z <= z1 + 1; z++) for (const x of [xf, xf - 1]) { v.set(x, y0 - 1, z, C.cream); v.set(x, y1 + 1, z, C.cream); }
       for (let y = y0; y <= y1; y++) for (const z of [z0 - 1, z1 + 1]) { v.set(xf, y, z, C.cream); v.set(xf - 1, y, z, C.cream); }
-      light(lm(xf - 0.7, (y0 + y1 + 1) / 2, (z0 + z1 + 1) / 2, 0.3, y1 - y0 + 1, z1 - z0 + 1), 0);
-      const w = z1 - z0 + 1, zc = (z0 + z1 + 1) / 2;
-      spill(lm(xf + 1.1, (y0 - 1) / 2 + 1, zc, w + 4, y0 + 1, 1, Math.PI / 2));
-      if (pools) pool(lm(xf + 4.5, 0.35, zc, 10, w + 6, 1, 0, -Math.PI / 2));
+      light(lm(xf - 0.7, (y0 + y1 + 1) / 2, (z0 + z1 + 1) / 2, 0.3, y1 - y0 + 1, z1 - z0 + 1), 6);
+      pool(lm(xf + 1 + 2, 0.35, (z0 + z1 + 1) / 2, z1 - z0 + 3, 4, 1, Math.PI / 2, -Math.PI / 2), 0.35);   // bright edge on the wall's foot, fading out over 4
     };
-    const opZ = (x0, x1, y0, y1, zf) => {
+    // a hut's window (no trim, at least 3 wide), a lit pane; X in a +x wall (outer layer xf), Z in a +z wall (outer layer zf)
+    const winX = (z0, z1, y0, y1, xf, pl = true) => {
+      for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) { v.del(xf, y, z); v.del(xf - 1, y, z); }
+      light(lm(xf - 0.7, (y0 + y1 + 1) / 2, (z0 + z1 + 1) / 2, 0.3, y1 - y0 + 1, z1 - z0 + 1), 0);
+      if (pl) pool(lm(xf + 1 + 3, 0.35, (z0 + z1 + 1) / 2, z1 - z0 + 5, 6, 1, Math.PI / 2, -Math.PI / 2), 0.9);
+    };
+    const winZ = (x0, x1, y0, y1, zf, pl = true) => {
       for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { v.del(x, y, zf); v.del(x, y, zf - 1); }
-      for (let x = x0 - 1; x <= x1 + 1; x++) for (const z of [zf, zf - 1]) { v.set(x, y0 - 1, z, C.cream); v.set(x, y1 + 1, z, C.cream); }
-      for (let y = y0; y <= y1; y++) for (const x of [x0 - 1, x1 + 1]) { v.set(x, y, zf, C.cream); v.set(x, y, zf - 1, C.cream); }
       light(lm((x0 + x1 + 1) / 2, (y0 + y1 + 1) / 2, zf - 0.7, x1 - x0 + 1, y1 - y0 + 1, 0.3), 0);
-      const w = x1 - x0 + 1, xc = (x0 + x1 + 1) / 2;
-      spill(lm(xc, (y0 - 1) / 2 + 1, zf + 1.1, w + 4, y0 + 1, 1));
-      pool(lm(xc, 0.35, zf + 4.5, w + 6, 10, 1, 0, -Math.PI / 2));
+      if (pl) pool(lm((x0 + x1 + 1) / 2, 0.35, zf + 1 + 3, x1 - x0 + 5, 6, 1, 0, -Math.PI / 2), 0.9);
     };
 
     /* ---- the covered station: ridge and track along z, open end at +z facing the arriving train ----
@@ -1444,18 +1474,18 @@ export function buildVillage(world) {
     for (const x of [XA, XA + 1]) for (const z of [OZ + 1, OZ + 2]) for (let y = 0; y <= 10; y++) v.set(x, y, z, stone(x, y, z));
     // the vent: a brick stack near the far end of the ridge, capped with snow (it puffs while the train waits)
     const VZ = ZA + 14;
-    v.box(OX - 2, WH + 7, VZ - 2, OX + 1, WH + 14, VZ + 1, (x, y) => (hash(x, y, 9) < 0.3 ? C.stone2 : C.brick));
-    v.box(OX - 3, WH + 15, VZ - 3, OX + 2, WH + 15, VZ + 2, C.snow);
-    const vent = new THREE.Vector3(OX, WH + 18, VZ);
+    v.box(OX - 2, WH + 7, VZ - 2, OX + 1, WH + 10, VZ + 1, (x, y) => (hash(x, y, 9) < 0.3 ? C.stone2 : C.brick));
+    v.box(OX - 3, WH + 11, VZ - 3, OX + 2, WH + 11, VZ + 2, C.snow);
+    const vent = new THREE.Vector3(OX, WH + 13, VZ);
     // warm high windows on the long wall facing the camera (+x)
-    for (let k = 0; k < 5; k++) opX(OZ - 12 - 9 * k, OZ - 10 - 9 * k, 7, 10, XB);
+    for (let k = 0; k < 5; k++) stWin(OZ - 12 - 9 * k, OZ - 10 - 9 * k, 7, 10, XB);
     // inside, seen through the open end: warm panes on the far wall's inner face, a floor, the buffers
-    light(lm(OX - 3.8, 6.5, OZ - 4.5, 0.3, 4, 3), 5); light(lm(OX - 3.8, 6.5, OZ - 10.5, 0.3, 4, 3), 5);
+    light(lm(OX - 3.8, 6.5, OZ - 4.5, 0.3, 4, 3), 5); light(lm(OX - 3.8, 6.5, OZ - 10.5, 0.3, 4, 3), 5);   // dim
     for (let x = OX - 4; x < OX + 4; x += 2) for (let z = ZA + 2; z < OZ + 3; z += 2) cell(x, z, hash(x, z, 2) < 0.3 ? C.stone2 : C.stone, 0.3);
     v.box(OX - 3, 1, ZA + 2, OX + 2, 3, ZA + 3, C.post); v.box(OX - 3, 4, ZA + 2, OX + 2, 4, ZA + 3, C.red);   // the buffer stop
-    discs.push(lm(OX, 0.45, OZ - 7, 9, 16, 1, 0, -Math.PI / 2));                                              // warm on the floor inside the mouth
-    discs.push(lm(OX, 0.4, OZ + 7, 20, 18, 1, 0, -Math.PI / 2));                                              // and spilling out onto the track
-    light(lm(XA + 1, 9.5, OZ + 3.4, 2, 2, 2), 1); discs.push(lm(XA + 1, 0.4, OZ + 5, 16, 16, 1, 0, -Math.PI / 2));   // a lantern on the pier
+    discs.push(lm(OX, 0.45, OZ - 7, 8, 12, 1, 0, -Math.PI / 2));                                               // a little warm on the floor inside the mouth
+    discs.push(lm(OX, 0.4, OZ + 6, 11, 11, 1, 0, -Math.PI / 2));                                               // and a small one outside on the track
+    light(lm(XA + 1, 9.5, OZ + 3.4, 2, 2, 2), 1); discs.push(lm(XA + 1, 0.4, OZ + 5, 8, 8, 1, 0, -Math.PI / 2));    // a lantern on the pier
     light(lm(XB - 0.5, 9.5, OZ + 1.4, 2, 2, 2), 1);                                                                    // and one on the wall's end
 
     /* ---- the lighthouse on its rocky point, upper right ---- */
@@ -1481,52 +1511,154 @@ export function buildVillage(world) {
       light(lm(lx, ly + 2, lz, 7, 4, 7), 3);
       for (let k = 0; k < 5; k++) { const r = 5.2 - k; for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) if ((dx + 0.5) ** 2 + (dz + 0.5) ** 2 <= r * r) v.set(lx + dx, ly + 4 + k, lz + dz, k === 4 ? C.snow : C.red); }
       v.box(lx - 1, ly + 9, lz - 1, lx, ly + 10, lz, C.gold);
-      discs.push(lm(lx, 5.2, lz + 1, 22, 22, 1, 0, -Math.PI / 2));                      // a warm pool round the foot at night
+      discs.push(lm(lx, 5.2, lz + 1, 20, 20, 1, 0, -Math.PI / 2));                      // a warm pool round the foot at night
     }
 
-    /* ---- the cabin, upper left: logs, snow roof, two lit windows and a door, a stone chimney ---- */
+    /* ---- the cliffs' dressing: a few pines on top, boulders and a pale ring at the foot (the headland itself is the coast mesh) ---- */
     {
-      const [cx, cz] = wp(-46, 27), CH = 7;
-      const X0 = cx - 6, X1 = cx + 5, Z0 = cz - 7, Z1 = cz + 6;
-      v.box(X0, 0, Z0, X1, 1, Z1, stone);
-      for (let y = 2; y < CH; y++) for (let x = X0; x <= X1; x++) for (let z = Z0; z <= Z1; z++) {
-        const px = x <= X0 + 1 || x >= X1 - 1, pz = z <= Z0 + 1 || z >= Z1 - 1;
-        if (px || pz) v.set(x, y, z, px && pz ? C.timber : ((y >> 1) & 1) ? C.timber : C.timber2);
+      const pine = (x, z, y0, k = 3) => {
+        v.box(x - 1, y0, z - 1, x, y0 + 2, z, C.trunk);
+        for (let t = 0; t < k; t++) { const r = k + 1 - t, yy = y0 + 3 + t * 3; v.box(x - r, yy, z - r, x + r - 1, yy + 1, z + r - 1, (xx, y, zz) => (hash(xx, zz, 17) < 0.4 ? C.pine : C.pine2)); v.box(x - r + 1, yy + 2, z - r + 1, x + r - 2, yy + 2, z + r - 2, C.snow); }
+        v.box(x - 1, y0 + 3 + k * 3, z - 1, x, y0 + 4 + k * 3, z, C.pine2); v.box(x - 1, y0 + 5 + k * 3, z - 1, x, y0 + 5 + k * 3, z, C.snow);
+      };
+      const capH = (rx, sy) => { const c = cliffAt(rx, sy); return c; };
+      for (const [rx, sy, k] of [[30, 38, 3], [27, 52, 2], [34, 56, 3], [24, 46, 2]]) { // on the cap, inside its edge
+        const [x, z] = wp(rx, sy), h = capH(rx, sy);
+        if (h >= 12) pine(x, z, h, k);
       }
-      const rx0 = X0 - 1, rx1 = X1 + 1, d = x => Math.min(x - rx0, rx1 - x);
-      for (let x = rx0; x <= rx1; x++) for (let z = Z0 - 1; z <= Z1 + 1; z++) {
-        const top = CH + d(x), end = z === Z0 - 1 || z === Z1 + 1, sn = vnoise(z, x * 2.2, 10, 31) + 0.3 * d(x) / 6;
-        for (let y = CH; y <= top; y++) v.set(x, y, z, end && y < top ? C.timber2 : y === top ? (d(x) === 0 || end ? C.roofSlate : sn > 0.45 ? C.snow : C.roofSlate) : C.roofSlate);
-      }
-      opX(cz - 2, cz, 3, 5, X1);                                                    // a lit window on the long wall
-      opZ(cx - 4, cx - 2, 3, 5, Z1);                                                // and one on the end, left of the door
-      for (let x = cx; x <= cx + 2; x++) for (let y = 2; y <= 6; y++) { v.set(x, y, Z1, C.door); v.set(x, y, Z1 - 1, C.door); }
-      v.box(cx - 1, 0, Z1 + 1, cx + 3, 1, Z1 + 2, C.stone2);                       // the step
-      v.box(cx - 3, CH + 4, cz - 5, cx - 2, CH + 11, cz - 4, (x, y) => (hash(x, y, 9) < 0.3 ? C.stone2 : C.brick));
-      v.box(cx - 4, CH + 12, cz - 6, cx - 1, CH + 12, cz - 3, C.snow);
+      const boulder = (x, z, r, h) => { for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) if (Math.hypot(a, b) <= r) for (let y = SEA_Y; y < SEA_Y + Math.round(h - Math.hypot(a, b) * 0.6); y++)
+        v.set(x + a, y, z + b, y > SEA_Y + h - 3 && hash(a, b, y) < 0.4 ? C.snow2 : hash(a, y, b) < 0.5 ? C.stone2 : C.rock); };
+      for (const [sy, d, r, h] of [[26, 3, 3, 6], [31, 3, 2.5, 5], [38, 4, 3, 6], [46, 3, 2.5, 5]]) { const [x, z] = wp(shoreRel(sy) + d, sy); boulder(x, z, r, h); }   // at the foot, just off the shore
     }
 
-    /* ---- the jetty, lower right: along -z (up and right), on pairs of posts; a rowing boat beside it ---- */
+    /* ---- the fishing village: weathered shanties and huts below the track, round the jetty's landward end ---- */
+    const WC = { blue: [C.hutBlue, C.hutBlue2, C.barn3], red: [C.hutRed, C.hutRed2, C.barn2], ochre: [C.ochre, C.ochre2, C.barn3], grey: [C.barn, C.barn2, C.barn3], log: null };
+    const boardsOf = (wc, sd) => wc ? (x, y, z) => { const a = hash(x + z, y >> 2, sd); return a < 0.2 ? wc[2] : ((x * 3 + z) & 1) ? wc[0] : wc[1]; } : (x, y) => (((y >> 1) & 1) ? C.timber : C.timber2);
+    // a snow roof over x0..x1, z0..z1 from y = wy: 'gz' ridge along z, 'gx' ridge along x, 'sx'/'sz' one slope falling toward +x / +z. pitch: rise per step across.
+    const roof = (x0, z0, x1, z1, wy, kind, pitch, sd, end) => {
+      const a0 = x0 - 1, a1 = x1 + 1, b0 = z0 - 1, b1 = z1 + 1;
+      for (let x = a0; x <= a1; x++) for (let z = b0; z <= b1; z++) {
+        const top = wy + Math.floor(pitch * (kind === 'gz' ? Math.min(x - a0, a1 - x) : kind === 'gx' ? Math.min(z - b0, b1 - z) : kind === 'sx' ? (a1 - x) : (b1 - z))) + (kind[0] === 's' ? 1 : 0);
+        const gable = kind === 'gz' ? (z === b0 || z === b1) : kind === 'gx' ? (x === a0 || x === a1) : false;
+        for (let y = wy; y <= top; y++) v.set(x, y, z, gable && y < top - 1 ? end(x, y, z) : y === top ? (hash(x, z, sd) < 0.2 ? C.roofSlate : snowAt(x, z)) : y === top - 1 && hash(x, z, sd + 1) < 0.45 ? C.snow2 : C.roofSlate);
+      }
+    };
+    // a hut: x0,z0 the low corner, w along x, d along z, wh the wall height above its floor. o: col, sd, roof, pitch, stilts, door [face, offset], pipe [x, z, top]
+    const hut = (x0, z0, w, d, wh, o) => {
+      const x1 = x0 + w - 1, z1 = z0 + d - 1, col = boardsOf(WC[o.col], o.sd || 5), by = o.stilts ? 4 : 2, wy = by + wh;
+      if (o.stilts) {
+        for (let px = x0; px <= x1 - 1; px += Math.max(2, Math.floor((w - 2) / 2))) for (const pz of [z0, z1 - 1]) v.box(px, -3, pz, px + 1, by - 3, pz + 1, C.post);
+        v.box(x0 - 1, by - 2, z0 - 1, x1 + 1, by - 1, z1 + 1, C.timber2);                       // the floor, 2 thick, a little wider than the walls
+      } else v.box(x0, 0, z0, x1, 1, z1, stone);
+      for (let y = by; y < wy; y++) for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++)
+        if (x < x0 + 2 || x > x1 - 2 || z < z0 + 2 || z > z1 - 2) v.set(x, y, z, col(x, y, z));
+      roof(x0, z0, x1, z1, wy, o.roof, o.pitch || 1, o.sd || 5, (x, y, z) => col(x, y, z));
+      if (o.door) { const [f, off] = o.door; for (let t = 0; t < 3; t++) for (let y = by; y < by + 5; y++) for (const q of [0, 1]) { if (f === 'z') v.set(x0 + off + t, y, z1 - q, C.timber); else v.set(x1 - q, y, z0 + off + t, C.timber); } }
+      if (o.pipe) { const [px, pz, top] = o.pipe; v.box(px, wy, pz, px + 1, wy + top, pz + 1, C.iron); v.box(px - 1, wy + top + 1, pz - 1, px + 2, wy + top + 1, pz + 2, C.snow); }
+      return { x1, z1, by, wy };
+    };
+    // the places, as screen positions from the view's centre (to adjust by eye); each returns its world corner
+    const spot = (rx, sy, w, d) => { const [cx, cz] = wp(rx, sy); return [cx - (w >> 1), cz - (d >> 1)]; };
     {
-      const [jx, jz] = wp(shoreRel(-38) - 8, -38), JL = 36;
-      for (let z = jz; z > jz - JL; z--) for (let x = jx; x <= jx + 4; x++) v.set(x, 1, z, (x === jx || x === jx + 4) ? C.post : ((z >> 1) & 1) ? C.timber2 : C.timber);
-      for (let k = 0; k < JL; k += 6) for (const x of [jx, jx + 3]) v.box(x, -3, jz - k - 1, x + 1, 0, jz - k, C.post);
-      v.box(jx, 2, jz - JL + 1, jx + 1, 4, jz - JL + 2, C.post);                    // a post at the end with a lantern
-      light(lm(jx + 1, 5.2, jz - JL + 2, 2, 2, 2), 1);
-      discs.push(lm(jx + 2, 2.2, jz - JL + 4, 14, 14, 1, 0, -Math.PI / 2));
-      // the rowing boat: 18 long, up to 8 wide, a red hull with a cream strake, seats and a pair of oars across the rim,
-      // afloat (the waterline is SEA_Y) a little way off the jetty's right side
-      const bx = jx + 13, bz = jz - 10, prof = [1, 2, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 3, 3, 2, 1]; // half widths along the length (bow at -z)
-      prof.forEach((hw, k) => {
-        const z = bz - k;
-        for (let x = bx - hw; x < bx + hw; x++) {
-          const rim = x === bx - hw || x === bx + hw - 1 || k === 0 || k === prof.length - 1;
-          v.set(x, SEA_Y, z, C.timber2);                                               // the floor, at the waterline
-          if (rim) { v.set(x, SEA_Y + 1, z, C.cream); v.set(x, SEA_Y + 2, z, C.carriage); }
+      // the log cabin, moved down into the village: ridge along z, door on the +z end, a stone chimney
+      let [x0, z0] = spot(-36, -34, 12, 14);
+      let h = hut(x0, z0, 12, 14, 5, { col: 'log', roof: 'gz', pitch: 1, sd: 31, door: ['z', 5] });
+      winX(z0 + 4, z0 + 6, h.by + 1, h.by + 3, x0 + 11); winZ(x0 + 2, x0 + 4, h.by + 1, h.by + 3, z0 + 13);
+      v.box(x0 + 3, h.wy + 2, z0 + 3, x0 + 4, h.wy + 9, z0 + 4, (x, y) => (hash(x, y, 9) < 0.3 ? C.stone2 : C.brick)); v.box(x0 + 2, h.wy + 10, z0 + 2, x0 + 5, h.wy + 10, z0 + 5, C.snow);
+      // the blue boathouse: ridge along z, a big door on the +z end, a stovepipe
+      [x0, z0] = spot(-18, -38, 10, 14);
+      h = hut(x0, z0, 10, 14, 6, { col: 'blue', roof: 'gz', pitch: 0.8, sd: 41, door: ['z', 3], pipe: [x0 + 3, z0 + 3, 8] });
+      winX(z0 + 5, z0 + 7, h.by + 2, h.by + 4, x0 + 9);
+      // the red shanty, ridge along x, a lean-to on its +x side
+      [x0, z0] = spot(-8, -20, 8, 9);
+      h = hut(x0, z0, 8, 9, 5, { col: 'red', roof: 'gx', pitch: 1, sd: 51, door: ['z', 3], pipe: [x0 + 5, z0 + 2, 7] });
+      winX(z0 + 3, z0 + 5, h.by + 1, h.by + 3, x0 + 7, false);
+      winZ(x0 + 1, x0 + 2, h.by + 1, h.by + 3, z0 + 8, false);
+      const lean = hut(x0 + 8, z0 + 1, 5, 7, 4, { col: 'grey', roof: 'sx', pitch: 0.7, sd: 53 });
+      winX(z0 + 3, z0 + 5, lean.by + 1, lean.by + 2, x0 + 12);
+      // the ochre shack, a single slope, up-left of the others
+      [x0, z0] = spot(-52, -16, 8, 8);
+      h = hut(x0, z0, 8, 8, 5, { col: 'ochre', roof: 'sx', pitch: 0.45, sd: 61, door: ['z', 3], pipe: [x0 + 2, z0 + 2, 6] });
+      winX(z0 + 3, z0 + 5, h.by + 1, h.by + 3, x0 + 7);
+      // one on stilts at the water's edge of the cove
+      [x0, z0] = spot(21, -17, 9, 9);
+      h = hut(x0, z0, 9, 9, 5, { col: 'grey', roof: 'gz', pitch: 1, sd: 71, stilts: true, door: ['z', 3], pipe: [x0 + 2, z0 + 2, 8] });
+      winX(z0 + 3, z0 + 5, h.by + 1, h.by + 3, x0 + 8, false);
+      v.box(x0 + 2, h.by - 2, z0 + 9, x0 + 5, h.by - 1, z0 + 13, C.timber);                       // a landing in front of the door
+    }
+
+    /* ---- the fishing jetty, the main feature: along +x (down-right) out into the cove, on posts, with a T head ---- */
+    const [jx, jz] = wp(8, -28), JL = 36, W0 = jz - 4, W1 = jz + 3, E = jx + JL;   // deck 8 wide (z W0..W1), 36 long; E is its end
+    {
+      for (let x = jx; x < E; x++) for (let z = W0; z <= W1; z++) for (let y = 0; y <= 1; y++) v.set(x, y, z, (z <= W0 + 1 || z >= W1 - 1) ? C.post : ((x >> 1) & 1) ? C.timber2 : C.timber);
+      for (let x = E - 6; x < E; x++) for (let z = W0 - 6; z <= W1 + 6; z++) for (let y = 0; y <= 1; y++) v.set(x, y, z, ((x >> 1) & 1) ? C.timber2 : C.timber);   // the T head: 6 thick, 20 long
+      for (let x = jx + 2; x < E - 6; x += 6) for (const z of [W0, W1 - 1]) v.box(x, -3, z, x + 1, -1, z + 1, C.post);
+      for (const x of [E - 5, E - 3]) for (const z of [W0 - 6, W0 - 1, W1, W1 + 5]) v.box(x, -3, z, x + 1, -1, z + 1, C.post);
+      // lanterns: one at the shore end, one at the head; a soft pool on the planking round each (kept inside the deck)
+      const lantern = (x, z) => { v.box(x, 2, z, x + 1, 9, z + 1, C.post); v.box(x - 1, 10, z - 1, x + 2, 10, z + 2, C.iron); light(lm(x + 1, 11.5, z + 1, 4, 4, 4), 1); v.box(x - 1, 13, z - 1, x + 2, 13, z + 2, C.snow); discs.push(lm(x + 1, 2.12, z + 1, 7, 7, 1, 0, -Math.PI / 2)); };
+      lantern(jx + 5, W1 - 3); lantern(E - 4, jz - 1);
+      // clumps, with open planking between. barrels, crates, lobster pots (all at least 2 voxels across)
+      const barrel = (x, z) => { v.box(x, 2, z, x + 2, 5, z + 2, C.timber2); v.box(x, 3, z, x + 2, 3, z + 2, C.iron); v.box(x, 6, z, x + 2, 6, z + 2, C.timber); };
+      const crate = (x, z, h = 3) => { v.box(x, 2, z, x + 3, 1 + h, z + 3, C.sack); v.box(x, 1 + h, z, x + 3, 1 + h, z + 3, C.straw); v.box(x + 1, 2, z + 3, x + 2, 1 + h, z + 3, C.timber2); };
+      const pot = (x, z) => { v.box(x, 2, z, x + 3, 3, z + 2, C.timber2); v.box(x + 1, 4, z, x + 2, 4, z + 2, C.timber); v.box(x, 2, z, x + 3, 2, z, C.iron); };
+      barrel(jx + 9, W1 - 2); barrel(jx + 12, W1 - 2); barrel(jx + 10, W1 - 5); crate(jx + 14, W1 - 5); crate(jx + 15, W1 - 5, 6);      // by the shore end, near side
+      pot(jx + 16, W0 + 1); pot(jx + 20, W0 + 1); pot(jx + 18, W0 + 4);                                                                // lobster pots, far side
+      { const rx0 = jx + 23, rz = W1 - 2;                                                                                                // a rack of drying fish, near side
+        v.box(rx0, 2, rz, rx0 + 1, 11, rz + 1, C.timber); v.box(rx0 + 10, 2, rz, rx0 + 11, 11, rz + 1, C.timber); v.box(rx0, 10, rz, rx0 + 11, 11, rz + 1, C.timber2);
+        for (let k = 0; k < 5; k++) v.box(rx0 + 2 + 2 * k, 5, rz, rx0 + 3 + 2 * k, 9, rz + 1, k & 1 ? C.cream : C.sack); }
+      // two fishermen seated at the head's end, facing out, each with a rod (2 voxel steps, rising out over the water)
+      const fisher = (pz, coat, hat) => {
+        v.box(E - 5, 2, pz, E - 2, 3, pz + 2, C.post);                    // thighs along the deck
+        v.box(E - 5, 4, pz, E - 4, 7, pz + 2, coat);                      // torso
+        v.box(E - 5, 8, pz, E - 4, 9, pz + 1, C.skin);                    // head
+        v.box(E - 5, 10, pz, E - 4, 11, pz + 1, hat);                     // a woollen hat
+        v.box(E - 3, 5, pz, E - 2, 6, pz + 1, coat);                      // an arm forward
+        for (let k = 0; k < 7; k++) v.box(E - 1 + 2 * k, 6 + k, pz, E + 2 * k, 7 + k, pz + 1, C.trunk);   // the rod
+      };
+      fisher(jz - 8, C.hutRed, C.gold); fisher(jz + 6, C.hutBlue, C.red);
+      // a net hung to dry on two posts, on the land beside the root (a checker of 2 x 2 knots)
+      { const [nx, nz] = wp(-4, -41);
+        v.box(nx, 0, nz, nx + 1, 7, nz + 1, C.timber); v.box(nx + 10, 0, nz, nx + 11, 7, nz + 1, C.timber); v.box(nx, 6, nz, nx + 11, 7, nz + 1, C.timber2);
+        for (let a = 0; a < 4; a++) for (let b = 0; b < 2; b++) if ((a + b) & 1) v.box(nx + 2 + a * 2, 2 + b * 2, nz, nx + 3 + a * 2, 3 + b * 2, nz + 1, C.deadwood);
+      }
+      // two rowing boats moored alongside: 14 long, 6 wide, afloat (waterline SEA_Y), with seats and a pair of oars across the rim
+      const boat = (bx, bz, hull, trim) => {
+        for (let k = 0; k < 14; k++) {
+          const hw = Math.min(3, 1 + Math.min(k, 13 - k));
+          for (let z = bz - hw; z < bz + hw; z++) {
+            const rim = z === bz - hw || z === bz + hw - 1 || k === 0 || k === 13;
+            v.set(bx + k, SEA_Y, z, C.timber2);
+            if (rim) { v.set(bx + k, SEA_Y + 1, z, trim); v.set(bx + k, SEA_Y + 2, z, hull); }
+          }
         }
-      });
-      for (const k of [4, 9, 13]) for (let x = bx - 3; x < bx + 3; x++) { v.set(x, SEA_Y + 1, bz - k, C.timber); v.set(x, SEA_Y + 1, bz - k - 1, C.timber); } // seats
-      for (const k of [6, 11]) for (let x = bx - 7; x < bx + 7; x++) v.set(x, SEA_Y + 3, bz - k, C.timber);                                             // oars across the rim
+        for (const k of [3, 7]) v.box(bx + k, SEA_Y + 1, bz - 2, bx + k + 1, SEA_Y + 1, bz + 1, C.timber);   // seats, 2 wide
+        v.box(bx + 5, SEA_Y + 3, bz - 6, bx + 6, SEA_Y + 3, bz + 5, C.timber2);                              // oars across, 2 wide
+      };
+      boat(jx + 8, W1 + 5, C.carriage, C.cream); boat(jx + 14, W0 - 5, C.hutBlue, C.cream);
+    }
+
+    /* ---- trodden paths: from the station's mouth to the huts and the jetty, irregular ---- */
+    {
+      const taken = new Set();
+      const trod = (pts, wid) => {
+        for (let q = 0; q < pts.length - 1; q++) {
+          const [ax, az] = pts[q], [bx, bz] = pts[q + 1], len = Math.hypot(bx - ax, bz - az);
+          for (let t = 0; t <= len; t++) {
+            const px = ax + (bx - ax) * t / len, pz = az + (bz - az) * t / len, R = wid * 0.7 + 2;
+            for (let cx = Math.floor((px - R) / 2) * 2; cx <= px + R; cx += 2) for (let cz = Math.floor((pz - R) / 2) * 2; cz <= pz + R; cz += 2) {
+              const k = cx + ',' + cz;
+              if (taken.has(k) || Math.hypot(cx + 1 - px, cz + 1 - pz) > wid * 0.5 * (0.55 + 0.8 * hash(cx, cz, 31))) continue;
+              taken.add(k); cell(cx, cz, hash(cx, cz, 32) < 0.35 ? C.path2 : C.path, 0.3);
+            }
+          }
+        }
+      };
+      const P = (rx, sy) => wp(rx, sy);
+      trod([P(-40, 0), P(-36, -10), P(-34, -24), P(-34, -29)], 6);          // the mouth to the cabin
+      trod([P(-36, -10), P(-22, -16), P(-10, -20), P(0, -24), [jx - 1, jz]], 6);     // along to the red shanty and the jetty
+      trod([P(-26, -18), P(-14, -28), P(-12, -33)], 5);                   // down to the boathouse
+      trod([P(-40, -8), P(-48, -12), P(-52, -14)], 5);                    // and left to the ochre shack
+      trod([P(2, -24), P(12, -20), P(20, -18)], 5);                       // to the stilt hut
     }
 
     const mesh = v.mesh(chunkMat);
@@ -1536,13 +1668,11 @@ export function buildVillage(world) {
     const lampM = new THREE.InstancedMesh(wsBox, windows.material, lights.length);
     lights.forEach((m, i) => { lampM.setMatrixAt(i, m); lampM.setColorAt(i, DARK); });
     lampM.frustumCulled = false; g.add(lampM);
-    const spillMesh = new THREE.InstancedMesh(windows.geometry, spills.material, spillL.length);
-    const poolMesh = new THREE.InstancedMesh(windows.geometry, pools.material, poolL.length);
-    spillL.forEach((m, i) => { spillMesh.setMatrixAt(i, m); spillMesh.setColorAt(i, DARK); });
+    const poolMesh = new THREE.InstancedMesh(windows.geometry, wsPoolMat, poolL.length);
     poolL.forEach((m, i) => { poolMesh.setMatrixAt(i, m); poolMesh.setColorAt(i, DARK); });
-    spillMesh.frustumCulled = poolMesh.frustumCulled = false; g.add(spillMesh, poolMesh);
-    const discMesh = instanced(windows.geometry, lampPoolMat, discs); discMesh.instanceColor = null; g.add(discMesh);
-    sea = { lampM, kinds, spillMesh, poolMesh, spillK, poolK, nSpill: spillL.length, nPool: poolL.length };
+    poolMesh.frustumCulled = false; g.add(poolMesh);
+    const discMesh = instanced(windows.geometry, wsDiscMat, discs); discMesh.instanceColor = null; g.add(discMesh);
+    sea = { lampM, kinds, spillMesh: null, poolMesh, spillK, poolK, nSpill: 0, nPool: poolL.length };
     for (let k = 0; k < WS_PUFFS; k++) vent.toArray(puffO, (nHouse + STEAM + k) * 3);
     g.userData.sea = true;
   }
@@ -1746,14 +1876,15 @@ export function buildVillage(world) {
           if (k === 0) col.copy(DARK).lerp(WARM, day);
           else if (k === 1) col.copy(GLASS).lerp(LAMP, lampOn);
           else if (k === 3) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn);
-          else if (k === 5) col.copy(DARK).lerp(WARM, 0.45 + 0.35 * lampOn);            // the station's lit inside, seen through its open end
+          else if (k === 5) col.copy(DARK).lerp(WARM, 0.28 + 0.2 * lampOn);             // the station's lit inside, seen through its open end: quiet
+          else if (k === 6) col.copy(DARK).lerp(WARM, 0.34 + 0.2 * lampOn);             // the station's windows: dim
           else col.copy(DARK).lerp(FAIRY[(k / 10 | 0) % FAIRY.length], 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + k * 0.37));
           lampM.setColorAt(i, col);
         }
         lampM.instanceColor.needsUpdate = true;
-        for (let i = 0; i < lit.nSpill; i++) spillMesh.setColorAt(i, col.setScalar(0.6 * lampOn * lit.spillK[i]));
+        if (spillMesh) { for (let i = 0; i < lit.nSpill; i++) spillMesh.setColorAt(i, col.setScalar(0.6 * lampOn * lit.spillK[i])); spillMesh.instanceColor.needsUpdate = true; }
         for (let i = 0; i < lit.nPool; i++) poolMesh.setColorAt(i, col.setScalar(0.8 * lampOn * lit.poolK[i]));
-        spillMesh.instanceColor.needsUpdate = poolMesh.instanceColor.needsUpdate = true;
+        poolMesh.instanceColor.needsUpdate = true;
       }
       if (ws) { // the workshop's copy of the market tree: its bulbs twinkle as the village's do, all day
         const { mesh, d } = ws.tree;
