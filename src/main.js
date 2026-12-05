@@ -317,6 +317,7 @@ window.__village = {
   drift: (on, x = 0, y = 0) => { driftOn = on; if (!on) { driftX = x; driftY = y; setFrustum(); } }, // hold still, or at an offset
   deer: pose => village.setDeer(pose),
   trip: kind => village.requestTrip(kind), // 'seaside', 'workshop', or none: the next in turn
+  beam: a => village.setBeam(a),           // test: hold the lighthouse beam at an angle (radians), or null to let it turn
   hideTrain: on => village.hideTrain(on),  // test: hide the train and its steam, to compare frames with and without it
   // test: put the view at X along the trip's line (hold still first), or count the woods' trees
   view: (X, kind) => { village.setView(X, kind); placeSun(); },
