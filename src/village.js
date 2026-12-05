@@ -958,6 +958,7 @@ export function buildVillage(world) {
     const a = hash(ix, iy, sd), b = hash(ix + 1, iy, sd), c = hash(ix, iy + 1, sd), d = hash(ix + 1, iy + 1, sd);
     return (a + (b - a) * ux) * (1 - uy) + (c + (d - c) * ux) * uy;
   };
+  const BARN_RX = 34, BARN_RY = 22;                                                // the barn's clearing, screen units about its middle
   const TEAM_RX = 50, TEAM_RY = 38;                                                 // the reindeer's clearing, screen units about the middle deer
   const CLEARINGS = [[225, -2, 24], [505, -60, 27], [835, 30, 25], [1110, -58, 28]]; // X, sy, radius (screen units)
   const STANDS = [[320, 24], [920, 24]];                                            // X, height above the line; 90 x 56 ellipse
@@ -993,6 +994,8 @@ export function buildVillage(world) {
         if (ex * ex + ey * ey < 1) continue;
         const [tx, ty2] = wsScreen(1, DEER_ZC[1]), tex = (jx - WS_X - tx) / TEAM_RX, tey = (jy - ty2) / TEAM_RY; // open snow all round the reindeer team
         if (tex * tex + tey * tey < 1) continue;
+        const [bx, by] = wsScreen(-29.5, -57.5), bex = (jx - WS_X - bx) / BARN_RX, bey = (jy - by - 3) / BARN_RY; // and round the barn above it
+        if (bex * bex + bey * bey < 1) continue;
         if (jy < ty - 18 && Math.abs(dx) < 80) continue;
         if (hash(X, sy, 56) >= (Math.abs(dx) < 120 ? 0.9 : 0.1 + 0.92 * smooth(CLUMP_LO, CLUMP_HI, vnoise(jx, jy, 38, 61)))) continue;
       } else if (!scene && !legacy) {
@@ -1071,6 +1074,7 @@ export function buildVillage(world) {
     const pool = m => { poolL.push(m); poolK.push(1); };
     const stone = (x, y, z) => ((x * 7 + z * 3 + y) & 3) === 0 ? C.stone2 : C.stone;
     const S0 = sAt(WS_X);
+    const BX0 = -35, BX1 = -24, BZ0 = -65, BZ1 = -50, BWH = 7, BDZ0 = -61, BDZ1 = -54;   // the barn: 12 x 16, walls 7 high, an 8 wide door
 
     /* ground cover: 2 x 2 cells in the flat mesh, irregular like the village road */
     const taken = new Set(), TROD = C.path, TROD2 = C.path2;
@@ -1116,7 +1120,6 @@ export function buildVillage(world) {
       if (bars) { const mz = (z0 + z1) >> 1, my = (y0 + y1) >> 1; for (let y = y0; y <= y1; y++) v.set(xf, y, mz, C.timber); for (let z = z0; z <= z1; z++) v.set(xf, my, z, C.timber); }
       light(lm(xf - 0.7, (y0 + y1 + 1) / 2, (z0 + z1 + 1) / 2, 0.3, y1 - y0 + 1, z1 - z0 + 1), 0);
       const w = z1 - z0 + 1, zc = (z0 + z1 + 1) / 2;
-      spill(lm(xf + 1.1, (y0 - 1) / 2 + 1, zc, w + 8, y0 + 1, 1, Math.PI / 2));
       pool(lm(xf + 5, 0.35, zc, w + 8, 8, 1, Math.PI / 2, -Math.PI / 2));    // bright edge on the wall's foot (-x), fading out over 8
     };
     const opZ = (x0, x1, y0, y1, zf, bars) => {
@@ -1126,7 +1129,6 @@ export function buildVillage(world) {
       if (bars) { const mx = (x0 + x1) >> 1, my = (y0 + y1) >> 1; for (let y = y0; y <= y1; y++) v.set(mx, y, zf, C.timber); for (let x = x0; x <= x1; x++) v.set(x, my, zf, C.timber); }
       light(lm((x0 + x1 + 1) / 2, (y0 + y1 + 1) / 2, zf - 0.7, x1 - x0 + 1, y1 - y0 + 1, 0.3), 0);
       const w = x1 - x0 + 1, xc = (x0 + x1 + 1) / 2;
-      spill(lm(xc, (y0 - 1) / 2 + 1, zf + 1.1, w + 8, y0 + 1));
       pool(lm(xc, 0.35, zf + 5, w + 8, 8, 1, 0, -Math.PI / 2));
     };
     opX(-3, 2, 6, 12, HX1, true); opX(28, 33, 6, 12, HX1, true);               // the long wall, either side of the porch
@@ -1178,6 +1180,46 @@ export function buildVillage(world) {
         m.setPosition(RX1 - 2.6, WH + 2.9, (za + zb) / 2);
         spill(m, 0.95);
       }
+    }
+
+
+    /* the barn: above the team, up-left of the lead (screen about +18, +30 from the stop's centre). Ridge along z, parallel to
+       the reindeer line; a gambrel roof (steep lower slope, shallow upper) in dark slate under snow; weathered grey-brown
+       upright boards on 2-thick walls; a wide double door on the +x wall facing the team (one leaf open, warm inside), a
+       hayloft opening in the +z gable, and hay bales. Static, in this mesh; its only glows are the lit panes and one pool. */
+    {
+      const bc = (x, y, z) => { const a = hash(x + z, 5 + (y >> 2), 61); return ((x * 3 + z) & 1) ? (a < 0.3 ? C.barn3 : C.barn) : (a < 0.3 ? C.barn : C.barn2); }; // upright boards
+      v.box(BX0, 0, BZ0, BX1, 0, BZ1, stone);
+      for (let y = 1; y < BWH; y++) for (let x = BX0; x <= BX1; x++) for (let z = BZ0; z <= BZ1; z++)
+        if (x < BX0 + 2 || x > BX1 - 2 || z < BZ0 + 2 || z > BZ1 - 2) v.set(x, y, z, bc(x, y, z));
+      const R = [0, 2, 4, 5, 6, 7];                                                    // roof rise by distance from the eave: steep, then shallow
+      for (let x = BX0; x <= BX1; x++) for (let z = BZ0; z <= BZ1; z++) {
+        const top = BWH + R[Math.min(x - BX0, BX1 - x)], end = z === BZ0 || z === BZ1;
+        for (let y = BWH; y <= top; y++) {
+          const crown = y === top, n = hash(x, z, 71);
+          v.set(x, y, z, end && !crown && y < top - 1 ? C.barn2 : crown ? (n < 0.12 ? C.roofSlate : n < 0.6 ? C.snow : C.snow2) : y === top - 1 && !end && n > 0.45 ? C.snow2 : C.roofSlate);
+        }
+      }
+      // the door: 6 wide (DZ0..DZ1), 5 high. Left half open (warm inside), right half a closed leaf, a third leaf swung out at the open side
+      for (let z = BDZ0; z <= BDZ1; z++) for (let y = 1; y <= 5; y++) { v.del(BX1, y, z); v.del(BX1 - 1, y, z); }
+      for (let z = BDZ0 - 1; z <= BDZ1 + 1; z++) for (const x of [BX1, BX1 - 1]) v.set(x, 6, z, C.barn3);
+      for (let y = 1; y <= 5; y++) for (const z of [BDZ0 - 1, BDZ1 + 1]) for (const x of [BX1, BX1 - 1]) v.set(x, y, z, C.barn3);
+      for (let z = BDZ0 + 4; z <= BDZ1; z++) for (let y = 1; y <= 5; y++) for (const x of [BX1, BX1 - 1]) v.set(x, y, z, y === 3 ? C.barn3 : C.timber);
+      v.box(BX1 + 1, 1, BDZ0 - 3, BX1 + 3, 5, BDZ0 - 2, (x, y) => (y === 3 ? C.barn3 : C.timber));   // the open leaf, swung out 3 beyond the jamb
+      light(lm(BX1 - 0.7, 3.5, BDZ0 + 2, 0.3, 5, 4), 3);                                  // the open half, warm
+      // the hayloft: 4 x 4 in the +z gable, a lit pane at the back
+      const HX0 = BX0 + 4, HX1 = HX0 + 3, HY0 = 8, HY1 = 11;
+      for (let x = HX0; x <= HX1; x++) for (let y = HY0; y <= HY1; y++) { v.del(x, y, BZ1); v.del(x, y, BZ1 - 1); }
+      for (let x = HX0 - 1; x <= HX1 + 1; x++) for (const z of [BZ1, BZ1 - 1]) { v.set(x, HY0 - 1, z, C.barn3); v.set(x, HY1 + 1, z, C.barn3); }
+      for (let y = HY0; y <= HY1; y++) for (const x of [HX0 - 1, HX1 + 1]) for (const z of [BZ1, BZ1 - 1]) v.set(x, y, z, C.barn3);
+      light(lm((HX0 + HX1 + 1) / 2, (HY0 + HY1 + 1) / 2, BZ1 - 0.7, 4, 4, 0.3), 0);
+      // hay bales by the door, on the +z side clear of the opening
+      const bale = (x, y, z, w, h, d) => v.box(x, y, z, x + w - 1, y + h - 1, z + d - 1, (xx, yy, zz) => (hash(xx, zz + yy * 3, 8) < 0.3 ? C.sack : C.straw));
+      bale(BX1 + 1, 0, BDZ1 + 3, 3, 2, 4); bale(BX1 + 1, 2, BDZ1 + 4, 3, 2, 2);
+      // one soft pool on the snow in front of the door
+      pool(lm(BX1 + 1 + 4.5, 0.35, BDZ0 + 2, 11, 9, 1, Math.PI / 2, -Math.PI / 2));
+      // a short trodden path from the door toward the team
+      trodden([[BX1 + 3, BDZ0 + 2], [-14, BDZ0 + 2], [-7, BDZ0 + 3]], 4);
     }
 
     /* paths: from the door past the sleigh, and along to the plank crossing and the platform's end */
