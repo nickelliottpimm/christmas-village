@@ -15,7 +15,7 @@ Read SCOPE.md before planning or building.
 
 ## Working
 - Code is in `src/`. `npm install && npm run build`, then check day, dusk and night.
-- Keys: N day/night, T fast time, S snow, B black and white, O safe area, C CRT stretch, J journey (travel test), F fullscreen. `?time=0.9` opens at night. `?crt=1` (or C, live, no reload) stretches the 4:3 picture for the RF modulator.
+- Keys: N day/night, T fast time, S snow, B black and white, O safe area, C CRT stretch, J journey (travel test), F fullscreen, W seaside trip. `?time=0.9` opens at night. `?crt=1` (or C, live, no reload) stretches the 4:3 picture for the RF modulator.
 - CRT shape rule: the picture fills the largest 16:9 area of the window, centred (each source pixel 4:3 wider than tall). Shape before even pixels: 1280x720 is exact (4x by 3x), 1920x1080 is 6x by 4.5x. Check with `tools/crt-check.js`.
 - `?debug=1` shows frame rate, draw calls, memory, time running, the drift offset and the deer's states. `?drift=0` holds the burn-in drift still. `?zoom=3` is for close inspection only; zoom 2 is the design scale (see SCOPE.md).
 - Keep the draw-call budget in SCOPE.md: static scenery into the one static mesh, repeated lights as instanced meshes.

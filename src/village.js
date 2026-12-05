@@ -49,24 +49,50 @@ const tripSy = X => X <= 120 ? trackSy(X) : X >= TRIP_L - 120 ? trackSy(X - TRIP
   : TRACK_RIGHT + (TRACK_LEFT - TRACK_RIGHT) * smooth(900, 1100, X);
 // the centre line in the world, sampled every 1 unit of screen x, with arc length along it
 const Gf = (sx, sy) => { const v = sx / SXK, u = (-7 * CY - sy) / K; return [(u + v) / 2, (u - v) / 2]; };
-const TRACK_PTS = [], TRACK_S = [];
-for (let a = -340, len = 0; a <= TRIP_L + 340; a++) {
-  const p = Gf(a, tripSy(a)), q = TRACK_PTS[TRACK_PTS.length - 1];
-  if (q) len += Math.hypot(p[0] - q[0], p[1] - q[1]);
-  TRACK_PTS.push(p); TRACK_S.push(len);
+
+/* SEASIDE (round 1): the second journey. Out and back on the same line: village, woods, coast, woods, village. The
+   line ends in a covered station on the shore. Everything there is placed from the view's centre at the stop
+   (screen x SEA_XC along the line, the loco's view while the train stands). The track runs level, then bends into
+   the station's straight, which lies along world -z (up and to the right on screen, the village's isometric angle):
+   the open end faces the arriving train at +z. SEA_OX, SEA_OZ is the open end's centre (whole units); the bend's
+   start is worked out from it so the line meets that point exactly. */
+const SEA_XC = 690;
+const [SEA_OX, SEA_OZ] = Gf(SEA_XC - 30, -13).map(Math.round);
+const SEA_LS = 58;                                                                 // the station's length along the track
+const SEA_X1 = SXK * (SEA_OX - SEA_OZ), SEA_Y1 = -7 * CY - (SEA_OX + SEA_OZ) * K;  // screen position of the open end
+const SEA_XB = SEA_X1 - (SEA_Y1 + 22) * 4;                                         // the bend starts here (level -22, easing to slope 0.5)
+const seaSy = X => X <= SEA_XB ? tripSy(X) : X < SEA_X1 ? TRACK_RIGHT + 0.5 * (X - SEA_XB) ** 2 / (2 * (SEA_X1 - SEA_XB)) : SEA_Y1 + 0.5 * (X - SEA_X1);
+// the coast, in screen units from the view's centre: a stepped shore (bands of 12, jogs of 4), a rocky point with
+// the lighthouse, the sea beyond. Used by the ground, the woods (nothing in the water) and the scene.
+const seaStep = sy => 4 * Math.round((hash(Math.floor((sy + 90) / 12), 7) - 0.5) * 3);
+const shoreRel = sy => 29 + seaStep(sy);
+const onPoint = (rx, sy) => (rx < 74 && ((rx - 59) / 15) ** 2 + ((sy - 10) / 11) ** 2 < 1) || (rx < 59 && Math.abs(sy - 10) < 6);
+const inSea = (rx, sy) => rx > shoreRel(sy) && !onPoint(rx, sy);
+
+function makeLine(syOf, xEnd) {
+  const pts = [], s = [];
+  for (let a = -340, len = 0; a <= xEnd; a++) {
+    const p = Gf(a, syOf(a)), q = pts[pts.length - 1];
+    if (q) len += Math.hypot(p[0] - q[0], p[1] - q[1]);
+    pts.push(p); s.push(len);
+  }
+  return { pts, s, len: s[s.length - 1] };
 }
-const TRACK_LEN = TRACK_S[TRACK_S.length - 1];
-const sAt = a => TRACK_S[Math.round(a) + 340]; // arc length at screen x a
+const LINES = { workshop: makeLine(tripSy, TRIP_L + 340), seaside: makeLine(seaSy, SEA_XC + 120) };
+let LINE = LINES.workshop; // the line in use: the workshop's loop, or the seaside's out-and-back (same up to screen x ~600)
+const sAt = a => LINE.s[Math.round(a) + 340]; // arc length at screen x a
+const arcAt = (line, X) => { const i = Math.floor(X) + 340; return line.s[i] + (line.s[i + 1] - line.s[i]) * (X - Math.floor(X)); };
 // position and heading at arc length s, offset c across the track (+ toward the camera)
 function trackFrame(s, c = 0) {
-  s = Math.min(TRACK_LEN, Math.max(0, s));
+  const TRACK_S = LINE.s, TRACK_PTS = LINE.pts;
+  s = Math.min(LINE.len, Math.max(0, s));
   let lo = 0, hi = TRACK_S.length - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (TRACK_S[m] <= s) lo = m; else hi = m; }
   const [ax, az] = TRACK_PTS[lo], [bx, bz] = TRACK_PTS[hi], f = (s - TRACK_S[lo]) / (TRACK_S[hi] - TRACK_S[lo] || 1);
   const l = Math.hypot(bx - ax, bz - az), tx = (bx - ax) / l, tz = (bz - az) / l; // tangent; across is (-tz, tx)
   return { x: ax + (bx - ax) * f - tz * c, z: az + (bz - az) * f + tx * c, angle: Math.atan2(-tz, tx), X: lo - 340 + f };
 }
-const TRACK_LINE = TRACK_PTS.slice(0, 681).filter((_, i) => i % 6 === 0); // the village's part, coarse, for distance tests
+const TRACK_LINE = LINES.workshop.pts.slice(0, 681).filter((_, i) => i % 6 === 0); // the village's part, coarse, for distance tests
 const nearTrack = (x, z, m) => segDist(x, z, TRACK_LINE) < m;
 
 const DARK = new THREE.Color(0x27344d), GLASS = new THREE.Color(0x8792ab), WARM = new THREE.Color(0xffb44a), LAMP = new THREE.Color(0xffd27a);
@@ -789,15 +815,23 @@ export function buildVillage(world) {
   const MAXV = 12, ACC = 2.5, DWELL = 9, DWELL_TRIP = 25, OFFS = [0, -12, -23, -34];
   const S_LEFT = sAt(-170), S_RIGHT = sAt(170), entry = dir => (dir > 0 ? S_LEFT - 10 : S_RIGHT + 10);
   let firstRun = true; // the first train after load runs rightward, so the first departure travels
-  const train = { state: 'gap', timer: 4, dir: 1, a: S_LEFT, v: 0, stops: [], dwell: [] };
+  const train = { state: 'gap', timer: 4, dir: 1, a: S_LEFT, v: 0, stops: [], dwell: [], turn: [], inside: false };
   // a trip: from the village halt, stop at the placeholder halt, then at the village halt again one loop on
   // dwell: the workshop 30 s; the village halt 25 s after a journey (and 25 s before one, below)
   const TRIP_STOPS = [sAt(TRIP_B) + 17, sAt(TRIP_L + HALT_A) + 17], TRIP_DWELL = [30, DWELL_TRIP], TRIP_DS = sAt(TRIP_L + HALT_A) - sAt(HALT_A);
-  const trip = { active: false, want: false, camX: 0, shownX: 0, villageX: 0, villageShown: true, loops: 0 };
+  // kind: 'workshop' (the loop) or 'seaside' (out and back). Rightward departures alternate; the first after load is the
+  // workshop. A trip asked for by key (wantKind) takes that kind; alternation then goes on from the last kind taken.
+  const trip = { active: false, want: false, wantKind: null, kind: null, last: 'seaside', camX: 0, shownX: 0, villageX: 0, villageShown: true, loops: 0 };
+  // the seaside's stops: deep inside the covered station (SEA_STOP, centred so the whole train is hidden), then the
+  // village halt on the way home (arriving from the right, stopping like any leftward train)
+  const SEA_STOP = arcAt(LINES.seaside, SEA_X1) + SEA_LS - 10, SEA_OPEN = arcAt(LINES.seaside, SEA_X1), SEA_DWELL = 25, SEA_TURN = 33;
+  let hiddenSteam = null, hideTrainTest = false; // test hook: hide the train and its steam, to compare frames with and without it
   const locoChimney = new THREE.Vector3();
   function placeTrain() {
-    const vis = train.state !== 'gap';
+    const vis = train.state !== 'gap' && !hideTrainTest;
     for (const m of trainParts) m.visible = vis;
+    // the loco's chimney is under the station's roof: its steam stops (puffs already out finish their life)
+    train.inside = trip.kind === 'seaside' && train.a + train.dir * 4 > SEA_OPEN + 3;
     if (!vis) return;
     for (let i = 0; i < OFFS.length; i++) {
       const f = trackFrame(train.a + train.dir * OFFS[i]);
@@ -817,11 +851,16 @@ export function buildVillage(world) {
       const stopA = T.stops.length ? T.stops[0] : HALT_S + T.dir * 17, dist = (stopA - T.a) * T.dir; // centred on the platform
       T.v = Math.max(0.6, Math.min(MAXV, T.v + ACC * dt, Math.sqrt(2 * ACC * Math.max(0, dist)))); // speeds up, then brakes
       T.a += T.dir * Math.min(T.v * dt, Math.max(0, dist));
-      if (dist <= 0.01) { T.state = 'dwell'; T.timer = T.stops.length && T.dwell.length ? T.dwell[0] : T.dir > 0 ? DWELL_TRIP : DWELL; T.v = 0; } // a rightward train will take the journey: 25 s first
+      if (dist <= 0.01) {
+        T.state = 'dwell'; T.timer = T.stops.length && T.dwell.length ? T.dwell[0] : T.dir > 0 ? DWELL_TRIP : DWELL; T.v = 0; // a rightward train will take the journey: 25 s first
+        // the terminus: the train is completely hidden now, so turn it round, engine leading the way out. The new
+        // span (loco front to last car) is exactly the old one, so nothing is left outside the station
+        if (T.turn[0]) { const d = T.dir; T.dir = -d; T.a -= d * SEA_TURN; }
+      }
     } else if (T.state === 'dwell') {
       T.timer -= dt;
       if (T.timer <= 0) {
-        if (T.stops.length) { T.stops.shift(); T.dwell.shift(); }
+        if (T.stops.length) { T.stops.shift(); T.dwell.shift(); T.turn.shift(); }
         if (T.stops.length) T.state = 'in';                       // on to the next stop of the trip
         else if (trip.active) { endTrip(); T.state = 'out'; }    // back at the village: shift everything home
         else if (T.dir > 0) { startTrip(); T.state = 'in'; }       // every rightward departure takes the journey
@@ -838,9 +877,16 @@ export function buildVillage(world) {
 
   /* ---------- the trip: camera glide, scene chunks loaded near the screen, the village swapped out of sight ---------- */
   const OFFX = X => SXK * X; // world shift for X screen units along the line: (+OFFX, 0, -OFFX)
-  function startTrip() { trip.active = true; trip.want = false; train.stops = TRIP_STOPS.slice(); train.dwell = TRIP_DWELL.slice(); }
-  function endTrip() { // the train stands at the village halt one loop on: shift everything back by the loop length
-    train.a -= TRIP_DS; trip.camX -= TRIP_L; trip.loops++; trip.active = false;
+  function startTrip() {
+    const kind = trip.wantKind || (trip.last === 'workshop' ? 'seaside' : 'workshop');
+    trip.wantKind = null; trip.want = false; trip.active = true; trip.kind = trip.last = kind;
+    LINE = LINES[kind]; showSeaGround(kind === 'seaside');
+    if (kind === 'seaside') { train.stops = [SEA_STOP, HALT_S - 17]; train.dwell = [SEA_DWELL, DWELL]; train.turn = [true, false]; }
+    else { train.stops = TRIP_STOPS.slice(); train.dwell = TRIP_DWELL.slice(); train.turn = [false, false]; }
+  }
+  function endTrip() { // the train stands at the village halt: the workshop's loop shifts everything back by the loop length (the seaside never moved the village)
+    if (trip.kind === 'workshop') { train.a -= TRIP_DS; trip.camX -= TRIP_L; trip.loops++; }
+    trip.active = false; trip.kind = null; LINE = LINES.workshop; showSeaGround(false);
     setVillage(0); pan(true); placeTrain();
     for (const i of [...chunks.keys()]) dropChunk(i);
   }
@@ -852,30 +898,46 @@ export function buildVillage(world) {
     trip.shownX = X; world.position.set(-OFFX(X), 0, OFFX(X));
     return true;
   }
-  // flat snow under the trip, in world-aligned 2x2 cells like the village ground (one quad, a repeating texture)
-  {
-    const n = 64, data = new Uint8Array(n * n * 4), a = new THREE.Color(C.snow), b = new THREE.Color(C.snow2);
+  // flat snow under the trip, in world-aligned 2x2 cells like the village ground (one quad, a repeating texture).
+  // The workshop's loop has one quad all the way round; the seaside's ends at the coast (SEA_Q), where the coast's own
+  // ground takes over (land, shore and sunk sea), and the far sea is a second quad. Only the one in use is shown.
+  const SEA_Q = SEA_XC + 6, SEA_FAR = SEA_XC + 80, SEA_Y = -2;                       // the quad ends here; the far sea starts here; water level
+  const flatPlane = (corners, y, mat) => {
+    const pts = corners.map(([X, sy]) => Gf(X, sy)), pos = [], uv = [];
+    for (const k of [0, 3, 1, 1, 3, 2]) { const [x, z] = pts[k]; pos.push(x, y, z); uv.push(x / 128, z / 128); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, mat);
+    m.receiveShadow = true;
+    travel.add(m);
+    return m;
+  };
+  const cellTexture = (pick) => {
+    const n = 64, data = new Uint8Array(n * n * 4);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const c = hash(i, j) < 0.14 ? b : a;
+      const c = pick(i, j);
       data.set([c.r, c.g, c.b].map(v => Math.round(Math.pow(v, 1 / 2.2) * 255)).concat(255), (j * n + i) * 4);
     }
     const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
     tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
-    const corners = [[168, 80], [TRIP_L - 168, 80], [TRIP_L - 168, -95], [168, -95]].map(([X, sy]) => Gf(X, sy));
-    const pos = [], uv = [];
-    for (const k of [0, 3, 1, 1, 3, 2]) { const [x, z] = corners[k]; pos.push(x, -0.03, z); uv.push(x / (n * 2), z / (n * 2)); }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide }));
-    m.receiveShadow = true;
-    travel.add(m);
-  }
+    return tex;
+  };
+  const snowC = [new THREE.Color(C.snow), new THREE.Color(C.snow2)], seaC = [new THREE.Color(C.sea), new THREE.Color(C.sea2)];
+  const snowTex = cellTexture((i, j) => snowC[hash(i, j) < 0.14 ? 1 : 0]);
+  // the same material parameters as the snow's, so the seaside shows no new shader
+  const planeMat = tex => new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide });
+  const snowPlane = flatPlane([[168, 80], [TRIP_L - 168, 80], [TRIP_L - 168, -95], [168, -95]], -0.03, planeMat(snowTex));
+  const snowPlaneSea = flatPlane([[168, 80], [SEA_Q, 80], [SEA_Q, -95], [168, -95]], -0.03, new THREE.MeshLambertMaterial({ map: snowTex, side: THREE.DoubleSide }));
+  const farSea = flatPlane([[SEA_FAR - 4, 95], [SEA_XC + 420, 95], [SEA_XC + 420, -110], [SEA_FAR - 4, -110]], SEA_Y - 0.05, planeMat(cellTexture((i, j) => seaC[hash(i, j, 5) < 0.22 ? 1 : 0])));
+  snowPlaneSea.visible = farSea.visible = false;
+  const showSeaGround = on => { snowPlane.visible = !on; snowPlaneSea.visible = farSea.visible = on; };
   // chunks of 100 screen units between the village and its copy: dense woods, or the placeholder scene round TRIP_B
   const CHUNK = 100, NCH = (TRIP_L - 340) / CHUNK, chunks = new Map(), chunkMat = trainMat; // already compiled: no shader hitch
   const X0 = i => 170 + i * CHUNK, isScene = i => X0(i) + CHUNK > TRIP_B - 100 && X0(i) < TRIP_B + 100;
+  const chunkWanted = i => trip.kind !== 'seaside' || X0(i) < SEA_FAR - 10; // the seaside's line ends at the coast: past it, only sea
   // Where the trip's trees go, per chunk. Grid points as before (9 x 8 units, jittered), kept by a slow value noise so
   // the woods come in uneven clumps; two open clearings in each stretch; and a dead stand (mostly dead trees, open
   // snow, the odd pine) that lies mostly above the line. In the scene round the halt: sparse, as before.
@@ -901,12 +963,17 @@ export function buildVillage(world) {
     }
     return (standCache[si] = out);
   }
+  // keep-clear boxes at the coast (screen units from the view's centre): the station and its approach, the cabin's
+  // opening, the lighthouse's point, the jetty's shore. [x0, x1, y0, y1]
+  const SEA_QUIET = [[-50, 28, -32, 42], [-62, -26, 14, 44], [28, 80, -52, 30]];
+  const seaQuiet = (rx, sy) => SEA_QUIET.some(([a, b, c, d]) => rx > a && rx < b && sy > c && sy < d);
   const CLUMP_LO = 0.31, CLUMP_HI = 0.50;                                           // noise range between gap and clump
-  function plantChunk(i, legacy = false) {
-    const x0 = X0(i), x1 = x0 + CHUNK, scene = isScene(i), out = { pines: [], dead: [] };
+  function plantChunk(i, legacy = false, kind = trip.kind) {
+    const sea = kind === 'seaside', syOf = sea ? seaSy : tripSy;
+    const x0 = X0(i), x1 = x0 + CHUNK, scene = !sea && isScene(i), out = { pines: [], dead: [] };
     const stepX = 9, stepY = 8;
     for (let X = x0; X < x1; X += stepX) for (let sy = -88; sy < 80; sy += stepY) {
-      const jx = X + (hash(X, sy, 51) - 0.5) * stepX * 0.8, jy = sy + (hash(X, sy, 52) - 0.5) * stepY * 0.8, ty = tripSy(jx);
+      const jx = X + (hash(X, sy, 51) - 0.5) * stepX * 0.8, jy = sy + (hash(X, sy, 52) - 0.5) * stepY * 0.8, ty = syOf(jx);
       if (jy > ty - 18 && jy < ty + 6) continue;
       if (hash(X, sy, 54) > 0.88) continue;
       if (scene && !legacy) { // the workshop's clearing: open snow in an ellipse, a quiet foreground, dense pines round and behind
@@ -918,6 +985,11 @@ export function buildVillage(world) {
         let keep = 0.05 + 0.92 * smooth(CLUMP_LO, CLUMP_HI, vnoise(jx, jy, 38, 61));
         for (const [cx, cy, r] of CLEARINGS) if (Math.hypot(jx - cx, (jy - cy) * 1.25) < r + (hash(X, sy, 55) - 0.5) * 5) keep = 0;
         for (const [sx, up] of STANDS) if (Math.hypot((jx - sx) / STAND_RX, (jy - tripSy(sx) - up) / STAND_RY) < 1) keep = 0.1; // the odd pine
+        if (sea) { // thinning toward the shore; nothing in the water, nor round the station, the cabin and the jetty
+          const rx = jx - SEA_XC;
+          keep *= 1 - 0.86 * smooth(-200, 10, rx);
+          if (inSea(rx + 5, jy) || onPoint(rx + 5, jy) || seaQuiet(rx, jy)) keep = 0;
+        }
         if (hash(X, sy, 56) >= keep) continue;
       }
       const [x, z] = Gf(jx, jy);
@@ -946,6 +1018,7 @@ export function buildVillage(world) {
   const WS_X = TRIP_B + 17, WS_Y = tripSy(TRIP_B), WS_PUFFS = 10;
   const wsBox = new THREE.BoxGeometry(1, 1, 1);
   let ws = null; // the live workshop: its lights and animated parts, to be driven by update()
+  let sea = null; // the live coast: its lights, the station's vent
   /* the workshop's one moving part: the reindeers' heads, an instanced mesh on the deer's compiled material (so nothing
      compiles on arrival). The elves' animation (two leg poses, carried parcels, a dropped pile) was taken out in the
      freeze; it is recoverable from commit 3388449 (elfAt, runWorkshop, ELF_GEO, PARCEL_GEO). */
@@ -1209,16 +1282,235 @@ export function buildVillage(world) {
     g.userData.ws = true;
   }
 
+  /* ---------- the seaside (round 1: layout blockout) ----------
+     Built in the chunk that holds the view's centre (SEA_XC), in the village's isometric frame: everything aligned to
+     the world axes. One voxel mesh (the chunks' compiled material, casting shadows): station, lighthouse and rocks,
+     cabin, jetty, boat. The coast's ground is its own mesh of 2x2 cells (land at 0, sea sunk to SEA_Y, banks between,
+     snowy pebbles along the edge); the far sea is a flat quad. Lights are the workshop's instanced glow meshes
+     (no real lights). Water movement, the lighthouse beam, foam and the boat's bobbing are round 2. */
+  function coastMesh() {
+    const pos = [], nor = [], col = [], idx = [], c = new THREE.Color();
+    const pm = (a, n) => ((a % n) + n) % n;
+    const rel = (i, j) => { const x = i * 2 + 1, z = j * 2 + 1; return [(x - z) * SXK - SEA_XC, -7 * CY - (x + z) * K]; };
+    const RX0 = SEA_Q - SEA_XC - 4, RX1 = SEA_FAR - SEA_XC + 4, SY0 = -100, SY1 = 92;
+    const box = [[RX0, SY0], [RX1, SY0], [RX1, SY1], [RX0, SY1]].map(([a, b]) => Gf(SEA_XC + a, b));
+    const i0 = Math.floor(Math.min(...box.map(p => p[0])) / 2) - 1, i1 = Math.ceil(Math.max(...box.map(p => p[0])) / 2) + 1;
+    const j0 = Math.floor(Math.min(...box.map(p => p[1])) / 2) - 1, j1 = Math.ceil(Math.max(...box.map(p => p[1])) / 2) + 1;
+    const isSea = (i, j) => { const [rx, sy] = rel(i, j); return inSea(rx, sy); };
+    const near = (i, j, want) => { // Chebyshev distance (1 or 2) to the nearest cell of the other kind, else 3
+      for (let r = 1; r <= 2; r++) for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++)
+        if (Math.max(Math.abs(a), Math.abs(b)) === r && isSea(i + a, j + b) === want) return r;
+      return 3;
+    };
+    const H = (i, j) => isSea(i, j) ? SEA_Y : 0;
+    const quad = (pts, n, color) => {
+      const base = pos.length / 3;
+      c.set(color);
+      for (const p of pts) { pos.push(...p); nor.push(...n); col.push(c.r, c.g, c.b); }
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const [rx, sy] = rel(i, j);
+      if (rx < RX0 || rx > RX1 || sy < SY0 || sy > SY1) continue;
+      const sea = isSea(i, j), h = sea ? SEA_Y : 0, x0 = i * 2, z0 = j * 2, x1 = x0 + 2, z1 = z0 + 2, r = hash(i, j, 5), cp = hash(pm(i, 64), pm(j, 64), sea ? 5 : 0);
+      let color;
+      if (sea) { const d = near(i, j, false); color = d === 1 ? C.shallow : d === 2 ? (r < 0.5 ? C.shallow : C.sea2) : cp < 0.22 ? C.sea2 : C.sea; }
+      else {
+        const d = near(i, j, true), pt = onPoint(rx, sy);
+        if (d === 1) color = r < 0.3 ? C.snow2 : [C.stone, C.stone2, C.ballast][Math.floor(hash(i, j, 6) * 3)];            // the pebble edge, snowy in patches
+        else if (d === 2) color = r < 0.62 ? C.snow : r < 0.8 ? C.snow2 : [C.stone2, C.ballast][Math.floor(hash(i, j, 6) * 2)];
+        else if (pt) color = r < 0.28 ? C.snow : r < 0.5 ? C.snow2 : [C.stone, C.stone2, C.rock][Math.floor(hash(i, j, 6) * 3)]; // the rocky point
+        else color = cp < 0.14 ? C.snow2 : C.snow;                                                                         // the same cells as the snow quad
+      }
+      quad([[x0, h, z1], [x1, h, z1], [x1, h, z0], [x0, h, z0]], [0, 1, 0], color);
+      if (H(i + 1, j) < h) quad([[x1, H(i + 1, j), z1], [x1, H(i + 1, j), z0], [x1, h, z0], [x1, h, z1]], [1, 0, 0], r < 0.5 ? C.stone2 : C.rim);
+      if (H(i, j + 1) < h) quad([[x0, H(i, j + 1), z1], [x1, H(i, j + 1), z1], [x1, h, z1], [x0, h, z1]], [0, 0, 1], r < 0.5 ? C.stone2 : C.rim);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    const m = new THREE.Mesh(g, chunkMat);
+    m.castShadow = false; m.receiveShadow = true;
+    return m;
+  }
+  function buildSeaside(g, parts) {
+    const v = new Vox();
+    const lm = (x, y, z, sx = 1, sy = 1, sz = 1, ry = 0, rx = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, 0, 'YXZ')), new THREE.Vector3(sx, sy, sz));
+    const lights = [], kinds = [], spillL = [], spillK = [], poolL = [], poolK = [], discs = [];
+    const light = (m, kind) => { lights.push(m); kinds.push(kind); };
+    const spill = (m, k = 1) => { spillL.push(m); spillK.push(k); };
+    const pool = m => { poolL.push(m); poolK.push(1); };
+    const stone = (x, y, z) => ((x * 7 + z * 3 + y) & 3) === 0 ? C.stone2 : C.stone;
+    const snowAt = (x, z) => hash(x, z, 3) < 0.18 ? C.snow2 : C.snow;
+    const wp = (rx, ry) => Gf(SEA_XC + rx, ry).map(Math.round);
+    const cell = (x, z, col, h = 0.3) => parts.push(colorBox(2, h, 2, col, new THREE.Matrix4().makeTranslation(x + 1, h / 2, z + 1)));
+    // an opening in a 2-thick wall, trimmed in cream, with a lit pane inside it (opaque: nothing is seen through it).
+    // X: in a +x wall whose outer layer is xf; Z: in a +z wall whose outer layer is zf. Wall spill and a pool on the snow.
+    const opX = (z0, z1, y0, y1, xf, pools = true) => {
+      for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) { v.del(xf, y, z); v.del(xf - 1, y, z); }
+      for (let z = z0 - 1; z <= z1 + 1; z++) for (const x of [xf, xf - 1]) { v.set(x, y0 - 1, z, C.cream); v.set(x, y1 + 1, z, C.cream); }
+      for (let y = y0; y <= y1; y++) for (const z of [z0 - 1, z1 + 1]) { v.set(xf, y, z, C.cream); v.set(xf - 1, y, z, C.cream); }
+      light(lm(xf - 0.7, (y0 + y1 + 1) / 2, (z0 + z1 + 1) / 2, 0.3, y1 - y0 + 1, z1 - z0 + 1), 0);
+      const w = z1 - z0 + 1, zc = (z0 + z1 + 1) / 2;
+      spill(lm(xf + 1.1, (y0 - 1) / 2 + 1, zc, w + 4, y0 + 1, 1, Math.PI / 2));
+      if (pools) pool(lm(xf + 4.5, 0.35, zc, 10, w + 6, 1, 0, -Math.PI / 2));
+    };
+    const opZ = (x0, x1, y0, y1, zf) => {
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { v.del(x, y, zf); v.del(x, y, zf - 1); }
+      for (let x = x0 - 1; x <= x1 + 1; x++) for (const z of [zf, zf - 1]) { v.set(x, y0 - 1, z, C.cream); v.set(x, y1 + 1, z, C.cream); }
+      for (let y = y0; y <= y1; y++) for (const x of [x0 - 1, x1 + 1]) { v.set(x, y, zf, C.cream); v.set(x, y, zf - 1, C.cream); }
+      light(lm((x0 + x1 + 1) / 2, (y0 + y1 + 1) / 2, zf - 0.7, x1 - x0 + 1, y1 - y0 + 1, 0.3), 0);
+      const w = x1 - x0 + 1, xc = (x0 + x1 + 1) / 2;
+      spill(lm(xc, (y0 - 1) / 2 + 1, zf + 1.1, w + 4, y0 + 1, 1));
+      pool(lm(xc, 0.35, zf + 4.5, w + 6, 10, 1, 0, -Math.PI / 2));
+    };
+
+    /* ---- the covered station: ridge and track along z, open end at +z facing the arriving train ----
+       Outer 12 wide (x OX-6..OX+5), interior 8 wide and 12 high, walls 2 thick: stone base, boarding above. The track
+       runs down the middle. Seen from the camera (+x+z side) a ray through the open end only reaches the first 8 units
+       of depth (the far long wall's inner face, the floor), so a train deeper than that is hidden by the near wall. */
+    const OX = SEA_OX, OZ = SEA_OZ, XA = OX - 6, XB = OX + 5, ZA = OZ - SEA_LS, ZB = OZ - 1, WH = 12;
+    for (let y = 0; y < WH; y++) for (let x = XA; x <= XB; x++) for (let z = ZA; z <= ZB; z++) {
+      if (!(x <= XA + 1 || x >= XB - 1 || z >= ZB - 1 || z <= ZA + 1)) continue;
+      const corner = (x <= XA + 1 || x >= XB - 1) && (z >= ZB - 1 || z <= ZA + 1);
+      v.set(x, y, z, y < 3 ? stone(x, y, z) : y === WH - 1 ? C.cream : corner ? C.timber : (((x <= XA + 1 || x >= XB - 1) ? z : x) >> 1) & 1 ? C.timber2 : C.timber);
+    }
+    // the open end: an 8 x 11 opening between stone piers, a timber lintel over it
+    for (let x = OX - 4; x <= OX + 3; x++) for (let y = 0; y <= 10; y++) { v.del(x, y, ZB); v.del(x, y, ZB - 1); }
+    for (let y = 0; y <= 10; y++) for (const x of [XA, XA + 1, XB - 1, XB]) for (const z of [ZB, ZB - 1]) v.set(x, y, z, y < 11 ? stone(x, y, z + 3) : C.cream);
+    for (let x = OX - 5; x <= OX + 4; x++) for (const z of [ZB, ZB - 1]) v.set(x, 11, z, C.cream);
+    // the roof: solid, ridge along z, 45 degrees, thick snow over slate; the slate shows at the gable and the eaves
+    const RX0 = XA - 1, RX1 = XB + 1, dist = x => Math.min(x - RX0, RX1 - x);
+    for (let x = RX0; x <= RX1; x++) for (let z = ZA; z <= ZB; z++) {
+      const top = WH + dist(x), gable = z === ZB || z === ZA;
+      for (let y = WH; y <= top; y++) v.set(x, y, z, gable && y < top ? (hash(x, y, 4) < 0.16 ? C.snow2 : C.roofSlate) : y === top ? snowAt(x, z) : y === WH ? C.roofSlate : C.snow2);
+    }
+    // the porch: a canopy over the open end, 3 deep, held by one stone pier on the far (left) side and the wall on the
+    // near side, so nothing stands in front of the opening as the camera sees it
+    for (let x = XA; x <= XB; x++) for (let z = OZ; z <= OZ + 2; z++) { v.set(x, 11, z, C.roofSlate); v.set(x, 12, z, snowAt(x, z)); }
+    for (const x of [XA, XA + 1]) for (const z of [OZ + 1, OZ + 2]) for (let y = 0; y <= 10; y++) v.set(x, y, z, stone(x, y, z));
+    // the vent: a brick stack near the far end of the ridge, capped with snow (it puffs while the train waits)
+    const VZ = ZA + 14;
+    v.box(OX - 2, WH + 7, VZ - 2, OX + 1, WH + 14, VZ + 1, (x, y) => (hash(x, y, 9) < 0.3 ? C.stone2 : C.brick));
+    v.box(OX - 3, WH + 15, VZ - 3, OX + 2, WH + 15, VZ + 2, C.snow);
+    const vent = new THREE.Vector3(OX, WH + 18, VZ);
+    // warm high windows on the long wall facing the camera (+x)
+    for (let k = 0; k < 5; k++) opX(OZ - 12 - 9 * k, OZ - 10 - 9 * k, 7, 10, XB);
+    // inside, seen through the open end: warm panes on the far wall's inner face, a floor, the buffers
+    light(lm(OX - 3.8, 6.5, OZ - 4.5, 0.3, 4, 3), 5); light(lm(OX - 3.8, 6.5, OZ - 10.5, 0.3, 4, 3), 5);
+    for (let x = OX - 4; x < OX + 4; x += 2) for (let z = ZA + 2; z < OZ + 3; z += 2) cell(x, z, hash(x, z, 2) < 0.3 ? C.stone2 : C.stone, 0.3);
+    v.box(OX - 3, 1, ZA + 2, OX + 2, 3, ZA + 3, C.post); v.box(OX - 3, 4, ZA + 2, OX + 2, 4, ZA + 3, C.red);   // the buffer stop
+    discs.push(lm(OX, 0.45, OZ - 7, 9, 16, 1, 0, -Math.PI / 2));                                              // warm on the floor inside the mouth
+    discs.push(lm(OX, 0.4, OZ + 7, 20, 18, 1, 0, -Math.PI / 2));                                              // and spilling out onto the track
+    light(lm(XA + 1, 9.5, OZ + 3.4, 2, 2, 2), 1); discs.push(lm(XA + 1, 0.4, OZ + 5, 16, 16, 1, 0, -Math.PI / 2));   // a lantern on the pier
+    light(lm(XB - 0.5, 9.5, OZ + 1.4, 2, 2, 2), 1);                                                                    // and one on the wall's end
+
+    /* ---- the lighthouse on its rocky point, upper right ---- */
+    {
+      const [lx, lz] = wp(54, 8), Hh = 26, R = (y) => 5.2 - 2.3 * y / Hh;
+      for (let dx = -13; dx <= 13; dx++) for (let dz = -13; dz <= 13; dz++) { // a mound of rock under it, a little uneven
+        const d = Math.hypot(dx + 0.5, dz + 0.5) + (hash(lx + dx, lz + dz, 11) - 0.5) * 3, hgt = Math.round(5.4 - d * 0.42);
+        for (let y = 0; y < hgt; y++) v.set(lx + dx, y, lz + dz, y === hgt - 1 && hash(lx + dx, lz + dz, 12) < 0.5 ? C.snow2 : hash(lx + dx, y, lz + dz) < 0.35 ? C.stone2 : hash(dx, lz + dz, y) < 0.5 ? C.rock : C.stone);
+      }
+      for (const [dx, dz, r, h] of [[10, -4, 3, 4], [-9, 6, 3, 3], [7, 9, 2.5, 3], [-4, -11, 3, 4], [12, 5, 2, 2]]) // boulders at the rim
+        for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) if (Math.hypot(a, b) <= r) for (let y = 0; y < Math.round(h - Math.hypot(a, b) * 0.5); y++)
+          v.set(lx + dx + a, y, lz + dz + b, y > h - 3 && hash(a, b, y) < 0.45 ? C.snow2 : hash(a, y, b) < 0.5 ? C.stone2 : C.rock);
+      const y0 = 5;
+      for (let y = 0; y < Hh; y++) {
+        const r = R(y);
+        for (let dx = -7; dx <= 7; dx++) for (let dz = -7; dz <= 7; dz++) if ((dx + 0.5) ** 2 + (dz + 0.5) ** 2 <= r * r)
+          v.set(lx + dx, y0 + y, lz + dz, y < 3 ? C.stone2 : (Math.floor((y - 3) / 5) & 1) ? C.red : C.cream);
+      }
+      const rg = R(Hh) + 2.4;                                                            // the gallery: a platform, 2 thick, with a stone-grey edge
+      for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) if ((dx + 0.5) ** 2 + (dz + 0.5) ** 2 <= rg * rg) { v.set(lx + dx, y0 + Hh, lz + dz, C.iron); v.set(lx + dx, y0 + Hh + 1, lz + dz, C.post); }
+      const ly = y0 + Hh + 2;                                                            // the lantern room: iron corner posts, a lit glass block between
+      for (const [a, b] of [[-3, -3], [2, -3], [-3, 2]]) v.box(lx + a, ly, lz + b, lx + a + 1, ly + 3, lz + b + 1, C.iron); // no post at the corner the camera looks at: the glass shows whole
+      light(lm(lx, ly + 2, lz, 7, 4, 7), 3);
+      for (let k = 0; k < 5; k++) { const r = 5.2 - k; for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) if ((dx + 0.5) ** 2 + (dz + 0.5) ** 2 <= r * r) v.set(lx + dx, ly + 4 + k, lz + dz, k === 4 ? C.snow : C.red); }
+      v.box(lx - 1, ly + 9, lz - 1, lx, ly + 10, lz, C.gold);
+      discs.push(lm(lx, 5.2, lz + 1, 22, 22, 1, 0, -Math.PI / 2));                      // a warm pool round the foot at night
+    }
+
+    /* ---- the cabin, upper left: logs, snow roof, two lit windows and a door, a stone chimney ---- */
+    {
+      const [cx, cz] = wp(-46, 27), CH = 7;
+      const X0 = cx - 6, X1 = cx + 5, Z0 = cz - 7, Z1 = cz + 6;
+      v.box(X0, 0, Z0, X1, 1, Z1, stone);
+      for (let y = 2; y < CH; y++) for (let x = X0; x <= X1; x++) for (let z = Z0; z <= Z1; z++) {
+        const px = x <= X0 + 1 || x >= X1 - 1, pz = z <= Z0 + 1 || z >= Z1 - 1;
+        if (px || pz) v.set(x, y, z, px && pz ? C.timber : ((y >> 1) & 1) ? C.timber : C.timber2);
+      }
+      const rx0 = X0 - 1, rx1 = X1 + 1, d = x => Math.min(x - rx0, rx1 - x);
+      for (let x = rx0; x <= rx1; x++) for (let z = Z0 - 1; z <= Z1 + 1; z++) {
+        const top = CH + d(x), end = z === Z0 - 1 || z === Z1 + 1, sn = vnoise(z, x * 2.2, 10, 31) + 0.3 * d(x) / 6;
+        for (let y = CH; y <= top; y++) v.set(x, y, z, end && y < top ? C.timber2 : y === top ? (d(x) === 0 || end ? C.roofSlate : sn > 0.45 ? C.snow : C.roofSlate) : C.roofSlate);
+      }
+      opX(cz - 2, cz, 3, 5, X1);                                                    // a lit window on the long wall
+      opZ(cx - 4, cx - 2, 3, 5, Z1);                                                // and one on the end, left of the door
+      for (let x = cx; x <= cx + 2; x++) for (let y = 2; y <= 6; y++) { v.set(x, y, Z1, C.door); v.set(x, y, Z1 - 1, C.door); }
+      v.box(cx - 1, 0, Z1 + 1, cx + 3, 1, Z1 + 2, C.stone2);                       // the step
+      v.box(cx - 3, CH + 4, cz - 5, cx - 2, CH + 11, cz - 4, (x, y) => (hash(x, y, 9) < 0.3 ? C.stone2 : C.brick));
+      v.box(cx - 4, CH + 12, cz - 6, cx - 1, CH + 12, cz - 3, C.snow);
+    }
+
+    /* ---- the jetty, lower right: along -z (up and right), on pairs of posts; a rowing boat beside it ---- */
+    {
+      const [jx, jz] = wp(shoreRel(-38) - 8, -38), JL = 36;
+      for (let z = jz; z > jz - JL; z--) for (let x = jx; x <= jx + 4; x++) v.set(x, 1, z, (x === jx || x === jx + 4) ? C.post : ((z >> 1) & 1) ? C.timber2 : C.timber);
+      for (let k = 0; k < JL; k += 6) for (const x of [jx, jx + 3]) v.box(x, -3, jz - k - 1, x + 1, 0, jz - k, C.post);
+      v.box(jx, 2, jz - JL + 1, jx + 1, 4, jz - JL + 2, C.post);                    // a post at the end with a lantern
+      light(lm(jx + 1, 5.2, jz - JL + 2, 2, 2, 2), 1);
+      discs.push(lm(jx + 2, 2.2, jz - JL + 4, 14, 14, 1, 0, -Math.PI / 2));
+      // the rowing boat: 18 long, up to 8 wide, a red hull with a cream strake, seats and a pair of oars across the rim,
+      // afloat (the waterline is SEA_Y) a little way off the jetty's right side
+      const bx = jx + 13, bz = jz - 10, prof = [1, 2, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 3, 3, 2, 1]; // half widths along the length (bow at -z)
+      prof.forEach((hw, k) => {
+        const z = bz - k;
+        for (let x = bx - hw; x < bx + hw; x++) {
+          const rim = x === bx - hw || x === bx + hw - 1 || k === 0 || k === prof.length - 1;
+          v.set(x, SEA_Y, z, C.timber2);                                               // the floor, at the waterline
+          if (rim) { v.set(x, SEA_Y + 1, z, C.cream); v.set(x, SEA_Y + 2, z, C.carriage); }
+        }
+      });
+      for (const k of [4, 9, 13]) for (let x = bx - 3; x < bx + 3; x++) { v.set(x, SEA_Y + 1, bz - k, C.timber); v.set(x, SEA_Y + 1, bz - k - 1, C.timber); } // seats
+      for (const k of [6, 11]) for (let x = bx - 7; x < bx + 7; x++) v.set(x, SEA_Y + 3, bz - k, C.timber);                                             // oars across the rim
+    }
+
+    const mesh = v.mesh(chunkMat);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    g.add(mesh);
+    g.add(coastMesh());
+    const lampM = new THREE.InstancedMesh(wsBox, windows.material, lights.length);
+    lights.forEach((m, i) => { lampM.setMatrixAt(i, m); lampM.setColorAt(i, DARK); });
+    lampM.frustumCulled = false; g.add(lampM);
+    const spillMesh = new THREE.InstancedMesh(windows.geometry, spills.material, spillL.length);
+    const poolMesh = new THREE.InstancedMesh(windows.geometry, pools.material, poolL.length);
+    spillL.forEach((m, i) => { spillMesh.setMatrixAt(i, m); spillMesh.setColorAt(i, DARK); });
+    poolL.forEach((m, i) => { poolMesh.setMatrixAt(i, m); poolMesh.setColorAt(i, DARK); });
+    spillMesh.frustumCulled = poolMesh.frustumCulled = false; g.add(spillMesh, poolMesh);
+    const discMesh = instanced(windows.geometry, lampPoolMat, discs); discMesh.instanceColor = null; g.add(discMesh);
+    sea = { lampM, kinds, spillMesh, poolMesh, spillK, poolK, nSpill: spillL.length, nPool: poolL.length };
+    for (let k = 0; k < WS_PUFFS; k++) vent.toArray(puffO, (nHouse + STEAM + k) * 3);
+    g.userData.sea = true;
+  }
+
   function buildChunk(i) {
     const g = new THREE.Group(), x0 = X0(i), x1 = x0 + CHUNK, parts = [];
-    const s0 = sAt(x0), s1 = sAt(x1);
+    const sea = trip.kind === 'seaside';
+    const s0 = sAt(x0), s1 = sea ? Math.min(sAt(x1), SEA_STOP + 12) : sAt(x1); // the seaside's line ends at the buffers
     for (let s = s0; s < s1; s += 3) parts.push(part(s + 1.5, 0, 0.2, 3.4, 0.4, 7, C.ballast));
     for (let s = Math.ceil((s0 - 2) / 4) * 4 + 2; s < s1; s += 4) parts.push(part(s, 0, 0.5, 2, 0.4, 6, C.timber));
-    if (TRIP_B >= x0 && TRIP_B < x1) buildWorkshop(g, parts); // Santa's workshop at the stop
-    const track = new THREE.Mesh(mergeGeometries(parts), chunkMat);
+    if (!sea && TRIP_B >= x0 && TRIP_B < x1) buildWorkshop(g, parts); // Santa's workshop at the stop
+    if (sea && SEA_XC >= x0 && SEA_XC < x1) buildSeaside(g, parts);   // the coast
+    if (parts.length) {
+      const track = new THREE.Mesh(mergeGeometries(parts), chunkMat);
+      track.receiveShadow = true; track.castShadow = false;
+      g.add(track);
+    }
     for (const p of parts) p.dispose();
-    track.receiveShadow = true; track.castShadow = false;
-    g.add(track);
     // trees: woods in uneven clumps with open clearings and one dead stand per stretch; sparse in the scene.
     // The line and a band in front of it are kept clear.
     const plan = plantChunk(i), mats = TREE_TIERS.map(() => []), dead = DEAD_GEO.map(() => []);
@@ -1243,13 +1535,17 @@ export function buildVillage(world) {
   function dropChunk(i) {
     const g = chunks.get(i);
     if (g.userData.ws) ws = null;
+    if (g.userData.sea) sea = null;
     g.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh) o.geometry.dispose(); }); // tree shapes are shared: kept
     travel.remove(g);
     chunks.delete(i);
   }
   function runTrip(dt) {
     if (trip.active) { // the view follows the loco, from the village to its copy one loop on
-      const target = Math.min(TRIP_L, Math.max(0, trackFrame(train.a).X));
+      let target = Math.min(TRIP_L, Math.max(0, trackFrame(train.a).X));
+      // the seaside: the view settles on the coast before the train reaches the station (eased, from 70 to 20 units
+      // short of it), and stays there until the train has come out again
+      if (trip.kind === 'seaside') target += (SEA_XC - target) * smooth(SEA_XC - 70, SEA_XC - 20, target);
       trip.camX += (target - trip.camX) * Math.min(1, dt * 1.2);
       setVillage(trip.camX > TRIP_L / 2 ? TRIP_L : 0); // swapped while it's far off screen (the scene in between)
     }
@@ -1262,7 +1558,7 @@ export function buildVillage(world) {
     let built = false;
     for (let i = 0; i < NCH; i++) {
       const d = Math.abs(X0(i) + CHUNK / 2 - trip.shownX), has = chunks.has(i);
-      if (!has && d < 290 && !built) { buildChunk(i); built = true; }
+      if (!has && d < 290 && !built && chunkWanted(i)) { buildChunk(i); built = true; }
       else if (has && d > 360) dropChunk(i);
     }
     return moved;
@@ -1285,6 +1581,10 @@ export function buildVillage(world) {
   smoke.frustumCulled = false;
   travel.add(smoke); // house smoke origins are in village coordinates (+ the village's offset), steam in root coordinates
   const puffLife = i => (i < nHouse ? 6 : i < nHouse + STEAM ? 2.5 : 5);
+  // the train's steam stops while it is under the station's roof, and the station's vent puffs only while the train
+  // waits there: a puff that reaches the end of its life while its group is off stays gone until the group starts again
+  const puffDead = new Uint8Array(nPuffs), reviveIn = [0, 0];
+  puffDead.fill(1, nHouse + STEAM);                // the workshop's chimney and the station's vent start off
   const puffAge = Float32Array.from({ length: nPuffs }, (_, i) => (i < nHouse ? (i % PUFFS) / PUFFS : i < nHouse + STEAM ? (i - nHouse) / STEAM : (i - nHouse - STEAM) / WS_PUFFS) * puffLife(i));
 
   let lampOn = 0, elapsed = 0, still = false; // still: the test hook holds the lights' twinkle, so two shots can be compared
@@ -1303,19 +1603,28 @@ export function buildVillage(world) {
     trainState: () => ({ ...train }),
     panning: false,
     // the J key: take the next train out on a trip (bring one in from the left if the line is empty)
-    requestTrip() { trip.want = true; if (train.state === 'gap') train.timer = Math.min(train.timer, 0.5); },
+    // kind: 'seaside' or 'workshop' for that one; none takes whichever is next
+    requestTrip(kind) { trip.want = true; trip.wantKind = kind || null; if (train.state === 'gap') train.timer = Math.min(train.timer, 0.5); },
+    hideTrain(on) { // test hook: the train and its steam (alphas are restored when it comes back)
+      if (on === hideTrainTest) return;
+      hideTrainTest = on;
+      if (on) { hiddenSteam = puffAlpha.array.slice(nHouse, nHouse + STEAM); puffAlpha.array.fill(0, nHouse, nHouse + STEAM); }
+      else if (hiddenSteam) puffAlpha.array.set(hiddenSteam, nHouse);
+      puffAlpha.needsUpdate = true; placeTrain();
+    },
     villageOffset: village.position, // where the village group sits (the shadow grid is aligned to it)
     // the view's position along the line, not reset at the end of a trip (the falling snow slides by its changes)
     viewX: () => trip.shownX + trip.loops * TRIP_L,
     // test hooks: put the view at X now (loading every chunk near it), and count the woods' trees against the old rule
-    setView(X) {
+    setView(X, kind) {
+      if (kind) { trip.kind = kind; LINE = LINES[kind]; showSeaGround(kind === 'seaside'); for (const i of [...chunks.keys()]) dropChunk(i); }
       trip.camX = X; pan(true);
       setVillage(X > TRIP_L / 2 ? TRIP_L : 0);
       const show = Math.abs(trip.shownX - trip.villageX) < 330;
       trip.villageShown = show; for (const o of village.children) if (!o.isLight) o.visible = show;
       for (let i = 0; i < NCH; i++) {
         const d = Math.abs(X0(i) + CHUNK / 2 - trip.shownX), has = chunks.has(i);
-        if (!has && d < 290) buildChunk(i); else if (has && d > 360) dropChunk(i);
+        if (!has && d < 290 && chunkWanted(i)) buildChunk(i); else if (has && d > 360) dropChunk(i);
       }
     },
     woodsStats() {
@@ -1326,7 +1635,7 @@ export function buildVillage(world) {
       }
       return n;
     },
-    tripState: () => ({ active: trip.active, want: trip.want, camX: trip.shownX, villageX: trip.villageX, chunks: [...chunks.keys()] }),
+    tripState: () => ({ active: trip.active, want: trip.want, kind: trip.kind, last: trip.last, seaOpen: SEA_OPEN, seaStop: SEA_STOP, camX: trip.shownX, villageX: trip.villageX, chunks: [...chunks.keys()] }),
     // test hook: force every deer into a pose ('graze', 'up', 'lookL', 'lookR', 'walk' = mid-stride), or 'free'
     setDeer(pose) {
       for (const d of herd) {
@@ -1379,20 +1688,22 @@ export function buildVillage(world) {
       glows.instanceColor.needsUpdate = true;
       glassMat.color.copy(DARK).lerp(WARM, lampOn);
 
-      if (ws) { // the workshop's lights are on all day, brighter at dusk
-        const { lampM, kinds, spillMesh, poolMesh } = ws, day = 0.72 + 0.28 * lampOn;
+      const lit = ws || sea;
+      if (lit) { // the workshop's and the coast's lights are on all day, brighter at dusk
+        const { lampM, kinds, spillMesh, poolMesh } = lit, day = 0.72 + 0.28 * lampOn;
         for (let i = 0; i < kinds.length; i++) {
           const k = kinds[i];
           if (k === 0) col.copy(DARK).lerp(WARM, day);
           else if (k === 1) col.copy(GLASS).lerp(LAMP, lampOn);
           else if (k === 3) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn);
           else if (k === 4) col.setRGB(1, 0.03, 0.02);                                  // the lead's nose
+          else if (k === 5) col.copy(DARK).lerp(WARM, 0.45 + 0.35 * lampOn);            // the station's lit inside, seen through its open end
           else col.copy(DARK).lerp(FAIRY[(k / 10 | 0) % FAIRY.length], 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + k * 0.37));
           lampM.setColorAt(i, col);
         }
         lampM.instanceColor.needsUpdate = true;
-        for (let i = 0; i < ws.nSpill; i++) spillMesh.setColorAt(i, col.setScalar(0.6 * lampOn * ws.spillK[i]));
-        for (let i = 0; i < ws.nPool; i++) poolMesh.setColorAt(i, col.setScalar(0.8 * lampOn * ws.poolK[i]));
+        for (let i = 0; i < lit.nSpill; i++) spillMesh.setColorAt(i, col.setScalar(0.6 * lampOn * lit.spillK[i]));
+        for (let i = 0; i < lit.nPool; i++) poolMesh.setColorAt(i, col.setScalar(0.8 * lampOn * lit.poolK[i]));
         spillMesh.instanceColor.needsUpdate = poolMesh.instanceColor.needsUpdate = true;
       }
       if (ws) runWorkshop(dt);
@@ -1400,18 +1711,33 @@ export function buildVillage(world) {
       this.panning = runTrip(dt);
       runDeer(dt);
 
-      const trainVisible = train.state !== 'gap';
+      const trainVisible = train.state !== 'gap' && !hideTrainTest;
+      const steamOn = trainVisible && !train.inside;
+      const ventOn = ws ? true : sea ? train.state === 'dwell' && train.inside && trip.kind === 'seaside' : false;
+      for (const [g, lo, n, on, gap] of [[0, nHouse, STEAM, steamOn, 0.25], [1, nHouse + STEAM, WS_PUFFS, ventOn, 0.5]]) {
+        reviveIn[g] -= dt;
+        if (on && reviveIn[g] <= 0) for (let i = lo; i < lo + n; i++) if (puffDead[i]) {
+          puffDead[i] = 0; puffAge[i] = 0; reviveIn[g] = gap;
+          if (g === 0) locoChimney.toArray(puffO, i * 3);
+          break;
+        }
+      }
       for (let i = 0; i < nPuffs; i++) {
         const life = puffLife(i);
         let a = puffAge[i] + dt;
-        if (a >= life) { a -= life; if (i >= nHouse && i < nHouse + STEAM) locoChimney.toArray(puffO, i * 3); }
+        if (a >= life) {
+          a -= life;
+          if (i >= nHouse && i < nHouse + STEAM) { if (steamOn) locoChimney.toArray(puffO, i * 3); else { puffDead[i] = 1; a = 0; } }
+          else if (i >= nHouse + STEAM && !ventOn) { puffDead[i] = 1; a = 0; }
+        }
+        if (puffDead[i]) a = 0;
         puffAge[i] = a;
         const k = a / life, rise = i < nHouse ? a * 2.1 : i < nHouse + STEAM ? a * 3 : a * 2.4;
         const ox = i < nHouse ? village.position.x : 0, oz = i < nHouse ? village.position.z : 0;
         M.compose(V.set(puffO[i * 3] + ox + a * 0.9 + Math.sin(a * 2) * 0.4, puffO[i * 3 + 1] + rise, puffO[i * 3 + 2] + oz - a * 0.4),
           Q.identity(), S.setScalar(2 + a * (i < nHouse ? 0.5 : i < nHouse + STEAM ? 1 : 0.7)));
         smoke.setMatrixAt(i, M);
-        puffAlpha.array[i] = (i >= nHouse && i < nHouse + STEAM && !trainVisible) || (i >= nHouse + STEAM && !ws) ? 0 : Math.min(1, k * 12) * (1 - k) * 0.8;
+        puffAlpha.array[i] = puffDead[i] || (i >= nHouse && i < nHouse + STEAM && !trainVisible) ? 0 : Math.min(1, k * 12) * (1 - k) * 0.8;
       }
       smoke.instanceMatrix.needsUpdate = true;
       puffAlpha.needsUpdate = true;

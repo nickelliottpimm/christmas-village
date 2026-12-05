@@ -1,30 +1,31 @@
-# Handoff
+# Handoff: Seaside, round 1 (layout blockout)
 
-Branch: **`claude/workshop`**, pushed, **not merged** (`main` untouched). Calm polish; **feature freeze** recorded in SCOPE.md.
+Branch: `claude/seaside` (off `claude/workshop` at `a76b988`). Not merged into main.
 
 ## What changed
-1. **Journeys:** every rightward departure takes the journey; the first train after load runs rightward, so a fresh load travels with no key press (trip active about 45 s after load, simulated). Leftward runs stay village visits. J still works.
-2. **Elves removed** (with carried/dropped parcels and bows); none left static. The animation is recoverable from commit `3388449` (noted in SCOPE.md). Reindeer head movement kept.
-3. **Yard:** one neat group of three parcels by the door, one beside the sleigh, both off the paths; the lone parcel on the snow is gone.
-4. **Night:** the warm pool under the reindeer is stronger (0.7, was 0.4) and a little larger, still under the doorway's; no new lights or shaders.
-5. **Pauses:** village halt 25 s for a rightward train before the journey and 25 s on return; workshop 30 s; leftward visit still 9 s.
-6. **Lights:** village tree, the two houses' fairy lights and the workshop's small tree are lit all day, dusk and night with the same gentle twinkle; they read as coloured bulbs against the snow at midday.
-Test-only: `calm()` also holds the twinkle (so shots compare equal). New `tools/long-run.js`.
+- **Housekeeping:** deadline and target dates removed from SCOPE.md (CLAUDE.md had none).
+- **Journey:** rightward departures alternate workshop / seaside; the first after load is the workshop. Seaside is out and back (village, woods, coast, woods, village). **W** (or the "W: seaside" button) starts a seaside trip directly.
+- **Terminus:** covered station on the shore. The train pulls fully in, is completely hidden, waits 25 s, is turned round while hidden, and leaves engine first, heading left. Arrives home from the right.
+- **Layout:** sea on the right with a stepped shoreline and snowy pebble edge; station left of it on the isometric angle with the track bent in (open end, snowy roof, warm high windows, brick vent that puffs while the train waits); lighthouse on a rocky point upper right; cabin upper left; jetty and rowing boat lower right; pines thinning toward the shore.
+- Static only: no water motion, beam, foam or bobbing yet (round 2).
+- Reused compiled materials: no shader hitch, no new point lights, no new sound.
+- New tools: `tools/seaside-check.js`, `tools/seaside-shots.js`, `tools/seaside-budget.js`; `tools/long-run.js` now splits by trip kind.
 
 ## Checked
-- **Budget** (`tools/workshop-budget.js`): workshop stop **36 draw calls (35 without shadow pass), 243k triangles**; village **52 (39), 507k**. Four point lights.
-- **pan-check:** workshop at the stop 0 interior mismatches (day, night), arriving 1; same as last round elsewhere. `handoff/pan-check.txt`.
-- **crt-check:** village and workshop (`WS=1`) 0 of 76,800 source pixels differ at 1280x720 and 1920x1080 (it showed 12-207 until the twinkle was held in test mode: that was the lights changing between shots, not the picture).
-- **4 trips:** heap 25.8, 26.0, 26.1, 25.8 MB (level), geometries 42, textures 6, programs 14, no errors. Each trip is now 242 s.
-- **Simulated 6 h run** (`tools/long-run.js`): 71 journeys; **village on screen 70% of the time**, woods/journey 15%, workshop stop 15%. Heap level at 28-34 MB (no growth), geometries 42-49, textures 6, programs 14, draw calls 33-58 (peak 58 in the woods), no errors.
-- **Frame rate** (software GL in this container, so only a rough guide): village 23 fps, trip village part 24, woods and scene 29 (min 19). Not your machine.
-- Looked in colour: village midday and night, workshop day, dusk, night, CRT squeezed to 4:3.
+- **Hidden train:** every frame rendered with and without the train and steam, compared by pixel, normal and `?crt=1`. Visible going in, then 0 differing pixels for about 28 s (end of entry, the 25 s wait, the turn-round, start of exit), then visible coming out. The turn-round frame and its neighbours show 0 differing pixels. No errors.
+- **Budget (software GL):** village halt 52 draw calls (39 without shadow pass), 507k triangles; workshop stop 36 (35), 243k; seaside stop 28 (27), 121k. So the seaside is under the village. Shader programs 14 throughout, still 4 point lights.
+- **Memory across trips (alternating, seaside first):** heap 25.1, 26.0, 25.6, 26.1, 25.7, 26.2 MB; geometries 42-44; textures 7. Level.
+- **6 h simulated run:** first no-key departure was the workshop (about 45 s after load); 75 journeys, 38 workshop and 38 seaside, alternating; heap 25-45 MB with no growth; programs 14; time split village 69%, woods 17%, workshop 8%, seaside 7%; no errors.
+- Colour screenshots in `handoff/`: `seaside-day`, `-dusk`, `-night`, CRT day and night (stretched and `-squeezed-4x3`), `seaside-wide-day`, `seaside-entry-sheet` and `seaside-exit-sheet` (30 frames each; frames in the `-frames` folders). `seaside-bw.png` is a leftover check image, ignore it.
 
 ## Not checked
-- Not on a TV or your machine; no real-time hours-long run (the 6 h run is simulated at 30 steps a second).
-- fps-check's "village again" bucket was empty this time (trips are longer than its window).
+- Real hardware, a CRT or TV, real frame rate (software GL only).
+- Chunk build causes a slowest simulation step of 80-130 ms at the trip's start for both kinds (existing behaviour, comparable); not watched on real hardware.
+- The shadow map redraws every 15 renders, so sparse frame captures can show shadow changes between frames; this exists in the workshop too.
 
-## Questions for you
-- None blocking. Dropped the elf palette question with the elves.
+## Questions for the owner
+1. Is the layout right (station size and position, lighthouse, cabin, jetty)? Anything to move before the water work?
+2. Station dwell of 25 s: keep?
+3. Alternate strictly, or random weighting?
 
-Screenshots in `handoff/` (colour): `day`, `dusk`, `night` (village), `workshop-day`, `workshop-dusk`, `workshop-night`, `workshop-arriving`, CRT stretched and squeezed 4:3 (`crt-*`, `workshop-crt-*`); older sets are `before-*`.
+Next round: water movement, lighthouse beam, foam, boat bobbing.

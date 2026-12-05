@@ -271,7 +271,8 @@ const actions = {
   snow: () => { snowing = !snowing; snowTimer = 90; },
   bw: () => { canvas.classList.toggle('bw'); },
   safe: () => { guide.hidden = !guide.hidden; },
-  trip: () => { village.requestTrip(); }, // travel test: the next train out to the right takes a trip
+  trip: () => { village.requestTrip(); }, // the next train out to the right takes a journey (workshop and seaside alternate)
+  sea: () => { village.requestTrip('seaside'); }, // the next train out to the right goes to the seaside
   crt: () => { // live: no reload, the time of day carries on; the address keeps it for the next reload
     crt = !crt;
     const u = new URL(location.href);
@@ -285,7 +286,7 @@ const actions = {
     else el.requestFullscreen?.().catch(() => {});
   },
 };
-const keymap = { t: 'fast', n: 'jump', s: 'snow', b: 'bw', o: 'safe', f: 'full', c: 'crt', j: 'trip' };
+const keymap = { t: 'fast', n: 'jump', s: 'snow', b: 'bw', o: 'safe', f: 'full', c: 'crt', j: 'trip', w: 'sea' };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const a = keymap[e.key.toLowerCase()];
@@ -315,9 +316,10 @@ window.__village = {
   calm: on => { snow.visible = !on; village.calm(on); },
   drift: (on, x = 0, y = 0) => { driftOn = on; if (!on) { driftX = x; driftY = y; setFrustum(); } }, // hold still, or at an offset
   deer: pose => village.setDeer(pose),
-  trip: () => village.requestTrip(),
+  trip: kind => village.requestTrip(kind), // 'seaside', 'workshop', or none: the next in turn
+  hideTrain: on => village.hideTrain(on),  // test: hide the train and its steam, to compare frames with and without it
   // test: put the view at X along the trip's line (hold still first), or count the woods' trees
-  view: X => { village.setView(X); placeSun(); },
+  view: (X, kind) => { village.setView(X, kind); placeSun(); },
   woodsStats: () => village.woodsStats(),
   flakeU: n => flakes.slice(0, n).map(f => f.u), // the first n flakes' positions along the screen's x axis (world space)
   // render now and return the picture as pixels, for comparing frames
