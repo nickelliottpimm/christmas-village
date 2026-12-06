@@ -30,10 +30,12 @@ All three came from my 1f track curves. I reproduced each before fixing (`tools/
 - `seaside-budget` over six alternating trips: programs 14, point lights 4; seaside stop 26 calls by day, 28 at night; workshop stop 38; heap level (seaside 27.9, 28.6, 28.7 MB; workshop 26.3 to 26.7 MB).
 - No console errors in any tool run. No black-and-white images in `handoff/`.
 
+## Re-run after the final build
+- `pan-check`: 0 to 4 stray interior pixels of 459,360 per 1 px pan, as in 1f (worst 4 at the workshop's arrival, 3 in the first woods at night). `snow-check`: flakes slide with the world, loop reset 0 px. No errors.
+
 ## Not checked
 - Real-time frame rate on hardware (software GL only).
 - The hidden-train pixel test (`seaside-check`) was not re-run after this round's jetty change; the track change does not touch the station.
-- The pan check was not re-run after the curve change from 1f's 120 to 560 window to this round's 180 to 520 window.
 
 ## Questions for the owner
 - The pot tops now glow like candles at night. Too strong, or about right?
