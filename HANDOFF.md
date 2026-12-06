@@ -1,35 +1,31 @@
-# Handoff: seaside round 2 (water movement; dead-tree limb)
+# Handoff: seaside round 2b (the white patch on the night water)
 
-Branch: `claude/seaside` (not merged into main; no PR). Track, village and workshop are untouched; the seaside layout is now complete.
+Branch: `claude/seaside` (not merged into main; no PR). Everything else is as it was.
 
-## What changed
-1. **Dead trees:** one more slim, clean limb on the tall kinds (0 and 3) only; the short ones are as they were (`woods-dead-trees-closeup.png`).
-2. **Water movement**, day, dusk and night, no new shader program and no new light:
-   - Slow, soft bands of lighter and darker water drift across the sea (cell-sized features, nothing finer; about 30 and 50 units across; a little under half a unit a second). Subtler near the shore, none under the jetty.
-   - A pale foam line breathes in and out along the shore and round the lighthouse point (8 s breath, hugging the existing shore edge).
-   - The fishing boat and the dinghy bob one voxel over 6 s with a roll of about 1 degree; their bulbs follow. The jetty stays still.
-   - At night the ripples pick up a faint warm hint of the lamps and, as it turns, the beam.
-   How: the sea's top faces carry vertex colours, so there was no time uniform to use; `seaMotion` rewrites those colours every third frame from preallocated arrays (no per-frame allocation). The boats are now meshes of their own. Details in SCOPE.md.
+## Reproduced first
+Seaside at night, left running: after about 12 s a large pure-white area covers the water round the fishing boat and the lighthouse point, with a hard edge. Screenshots: `bug-before-night-white-patch.png` and `bug-before-night-white-patch-crt-squeezed-4x3.png` (full frame, 14 s in). Logging the sea's colour buffer showed channels up to 5.1 (and a rise of 5.0 over base) at night; day 0.69.
 
-## Frame sequences (colour, 12 frames 1.5 s apart, 3x the base; water region)
-`water-day-sheet.png`, `water-night-sheet.png` (normal) and `water-crt-day-sheet.png`, `water-crt-night-sheet.png` (CRT squeezed to 4:3); the single frames are in `water-*-frames/`. Snow is hidden in them so only the water changes. The beam is held at one angle in the night sequence, so its hint stays in one place.
+## The cause (not quite the one suspected)
+The lamp weight was already clamped to 0..1 when built (`Math.min(1, lamp)`), and added only 0.05, so it could not saturate. The bug was the beam hint's angle wrap. The beam's angle grows without limit (time x 2 pi / 12), and my wrap (`if (df > pi) df = 2 pi - df`) is only right up to 2 pi. From the second turn on, the difference came out large and negative, `df < 0.2` was true across a wide area, and `(1 - df / 0.2) ** 2` became about 25,000 times the 0.07 term. My earlier checks held the beam at a fixed angle or looked at the first seconds, so they missed it.
 
-## Checked
-- **No shimmer or crawl** (`tools/water-frames.js`, every second frame of a 30 s run, in open sea at the right edge, normal and CRT): the largest change of any water pixel from one frame to the next is **1 level of 255**, and no pixel changes by more than 6 in any frame (0 of 324,000 samples).
-- **Boats:** the largest step in a frame is 0.0175 voxel of rise and 0.0005 rad of roll over 900 frames, so no jumps or stutter (it is a sine, 6 s a cycle).
-- `seaside-check` (hidden train, normal and CRT): 0 pixels differ for the whole 27.87 s hidden run, the turn-round inside it, no errors (day CRT and night normal).
-- `seaside-budget`, six alternating trips: programs 14, point lights 4, heap level (seaside 28.9, workshop 26.5 to 26.8 MB). **Draw calls went up by 2 (4 on a shadow frame)** because the two boats are separate meshes: the seaside stop is 30 calls by day, 32 at night (was 26 and 28). Workshop 38, village halt 52, as before.
-- `track-check`: all zeros as in 1g/1h. No console errors in any run. No black-and-white images.
+## Fix
+- The angle difference is taken modulo 2 pi into -pi..pi, then made positive.
+- The lamp hint is capped lower: weight 0..1, 0.025 at the very most.
+- A guard after the terms are summed: no channel more than 0.15 over its cell's own base colour, so none above 1. The beam's add stays at most 0.07. (The guard also trims the foam's brightest peaks very slightly, since foam alone could reach +0.22 on the shallowest cells; it is not visible.)
 
-## Not checked
-- Real-time frame rate on hardware (software GL only); the water's CPU cost is a loop over the sea cells every third frame.
-- The far sea beyond the coast mesh (a flat textured quad at the right-hand edge, only seen on widescreen) does not move.
-- I did not check the dusk sequence by eye; day and night only.
-- The pan check and the workshop shots were not re-run (nothing changed there).
+## Proof
+- `tools/water-frames.js` now has the guard check: day, dusk and night, normal and CRT, 36 s of every frame (three full beam turns, the beam free-running past 2 pi) over the **whole sea, 7,305 cells**. Result: **0 cells over the limit in every frame, in all six runs**; the highest channel anywhere is 0.70 (day 0.69), the largest rise over base is exactly 0.15 (the guard).
+- Full-frame colour after the fix, in the same conditions as the bug (14 s in): `fix-after-night.png`, `fix-after-night-crt-squeezed-4x3.png`, `fix-after-dusk.png`, `fix-after-dusk-crt-squeezed-4x3.png`. The water near the boat and the lighthouse is only slightly warmer than the rest.
+- Frame sheets (12 frames, 1.5 s apart, including the boat, the lighthouse and the turning beam): `water-day-sheet.png`, `water-dusk-sheet.png`, `water-night-sheet.png` and the `water-crt-*` versions (CRT squeezed to 4:3).
+- The regular set is refreshed too: `seaside-day/dusk/night.png`, `seaside-crt-*`.
+- Water pixel-to-pixel change over 30 s: at most 1 level of 255 by day and night (normal and CRT).
+- Hidden-train check (`seaside-check`, CRT, night): 0 pixels differ over the whole hidden run; turn-round inside it. Draw calls unchanged from round 2 (seaside stop 30 by day, 32 at night), programs 14, point lights 4, no console errors. No black-and-white images in `handoff/`.
+
+## Not checked / noted
+- At dusk the pixel-change measure (`water-dusk` line in the tool output) shows one frame where everything in the frame, snow included, steps by up to 17 levels about 3.4 s after jumping the clock to dusk with `set()`. It is global lighting settling after the jump, not the water (a snow patch does the same); real time never jumps. I did not look into it further.
+- Real-time frame rate on hardware (software GL only).
 
 ## Questions for the owner
-- The bands are subtle by design (+-10%). Want them a little stronger, or fine as sleepy?
-- The jetty's reflections: there are none in the scene, so I read "reflections" as the boats' motion only. Say if you meant something else.
-- Two extra draw calls for the boats are the price of bobbing them. If you want them back, the boats could share one mesh and bob together.
+- None.
 
 Branch: `claude/seaside`

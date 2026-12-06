@@ -1855,6 +1855,7 @@ export function buildVillage(world) {
      records (three broad, slow bands; a foam blend on the cells beside the shore; a faint warm hint of the beam and the lamps at
      night). The boats are meshes of their own: a rise and fall of one voxel over 6 s and a slight roll, their bulbs' matrices following. */
   const FOAM = new THREE.Color(0xb4cfe0), bobM = new THREE.Matrix4(), bobR = new THREE.Matrix4(), bobT = new THREE.Matrix4();
+  const TAU = Math.PI * 2;
   let waterTick = 0;
   function seaMotion(t) {
     const T = elapsed;
@@ -1878,8 +1879,11 @@ export function buildVillage(world) {
       if (d < 3) { const f = Math.sin(0.78 * T + x * 0.06 + z * 0.045); fw = d === 1 ? 0.3 + 0.25 * f : 0.4 * Math.max(0, f); }   // an 8 s breath: the near cells hold foam, the next row takes it on the swell
       let r = w[o + 1] * m, g = w[o + 2] * m, b = w[o + 3] * m;
       if (fw) { r += (FOAM.r - r) * fw; g += (FOAM.g - g) * fw; b += (FOAM.b - b) * fw; }
-      const lw = w[o + 8] * night * 0.05; r += lw; g += lw * 0.7; b += lw * 0.3;   // the lamps' faint warmth on the water
-      if (L > 0.003 && amp > 0) { let df = Math.abs(w[o + 9] - ba); if (df > Math.PI) df = 2 * Math.PI - df; if (df < 0.2 && w[o + 10] < BEAM_L) { const bw = (1 - df / 0.2) ** 2 * (1 - w[o + 10] / BEAM_L) * L * 0.07; r += bw; g += bw * 0.8; b += bw * 0.35; } }
+      const lw = w[o + 8] * night * 0.025; r += lw; g += lw * 0.7; b += lw * 0.3;   // the lamps' faint warmth on the water (the weight is 0..1)
+      if (L > 0.003 && amp > 0) { let df = (w[o + 9] - ba) % TAU; if (df > Math.PI) df -= TAU; else if (df < -Math.PI) df += TAU; if (df < 0) df = -df; if (df < 0.2 && w[o + 10] < BEAM_L) { const bw = (1 - df / 0.2) ** 2 * (1 - w[o + 10] / BEAM_L) * L * 0.07; r += bw; g += bw * 0.8; b += bw * 0.35; } }
+      // the guard: no channel above 1, and none more than 0.15 over the cell's own base colour, whatever the terms add up to
+      const c1 = w[o + 1] + 0.15, c2 = w[o + 2] + 0.15, c3 = w[o + 3] + 0.15;
+      if (r > c1) r = c1; if (g > c2) g = c2; if (b > c3) b = c3;
       const k = w[o];
       for (let v = 0; v < 12; v += 3) { A[k + v] = r; A[k + v + 1] = g; A[k + v + 2] = b; }
     }
@@ -2001,6 +2005,16 @@ export function buildVillage(world) {
     calm(on) { smoke.visible = !on; still = on; },
     boatState: () => sea ? sea.boats.map(b => ({ y: b.grp.position.y - b.p[1], roll: b.grp.rotation.x })) : null,   // test hook: each boat's rise (voxels) and roll (radians)
     holdTrain(on) { trainHold = on; },
+    // test hook: over every sea cell, the biggest colour channel written, the biggest rise of any channel over the cell's base colour, and the biggest lamp weight
+    waterStats() {
+      if (!sea) return null;
+      const { attr, n, w } = sea.water, A = attr.array; let max = 0, rise = 0, lamp = 0;
+      for (let i = 0, o = 0; i < n; i++, o += 11) {
+        const k = w[o]; lamp = Math.max(lamp, w[o + 8]);
+        for (let v = 0; v < 12; v += 3) for (let c = 0; c < 3; c++) { const x = A[k + v + c]; if (x > max) max = x; if (x - w[o + 1 + c] > rise) rise = x - w[o + 1 + c]; }
+      }
+      return { cells: n, max, rise, lamp };
+    },
     setBeam(a) { beamHold = a; },                         // test hook: hold the beam at an angle (radians), or null to let it turn
     update(t, dt) {
       elapsed += dt;

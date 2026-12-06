@@ -10,7 +10,8 @@ const path = require('path'), fs = require('fs'), { execFileSync } = require('ch
   const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'] });
   const errs = [];
   const size = crt ? { width: 1280, height: 720 } : { width: 960, height: 720 };
-  for (const [name, t, beam] of [['day', 0.5, null], ['night', 0.92, 0.5]]) {
+  let bad = 0;
+  for (const [name, t, beam] of [['day', 0.5, null], ['dusk', 0.745, 0.5], ['night', 0.92, 0.5]]) {
     const p = await b.newPage({ viewport: size });
     p.on('pageerror', e => errs.push(String(e)));
     p.on('console', m => { if (m.type() === 'error' && !/GL Driver Message/.test(m.text())) errs.push(m.text()); });
@@ -21,8 +22,17 @@ const path = require('path'), fs = require('fs'), { execFileSync } = require('ch
     await p.evaluate(([t, beam]) => {
       const v = window.__village;
       for (let i = 0; i < 3000; i++) { const s = v.tripState(), tr = v.trainState(); if (tr.state === 'dwell' && s.active && s.kind === 'seaside' && s.camX > 600) break; v.soak(0.5, 0); if (i % 4 === 0) v.info(); }
-      v.soak(1, 0); v.holdTrain(true); v.set(t); v.calm(true); if (beam !== null) v.beam(beam); v.soak(2, 0);
+      v.soak(1, 0); v.holdTrain(true); v.set(t); v.soak(2, 0);
     }, [t, beam]);
+    // the guard, the whole sea, every frame, 36 s with the beam free-running (three full turns, so the angle runs past 2 pi): no channel above 1,
+    // none more than 0.15 over its cell's own base colour
+    const guard = await p.evaluate(() => {
+      const v = window.__village; let max = 0, rise = 0, over = 0, cells = 0, frames = 0;
+      for (let f = 0; f < 1080; f++) { v.soak(1 / 30, 0); const q = v.waterStats(); cells = q.cells; frames++; if (q.max > max) max = q.max; if (q.rise > rise) rise = q.rise; if (q.max > 1 || q.rise > 0.1501) over++; }
+      return { cells, frames, max, rise, over };
+    });
+    console.log(name, 'guard:', JSON.stringify(guard)); if (guard.over) bad++;
+    await p.evaluate(([t, beam]) => { const v = window.__village; v.set(t); v.calm(true); if (beam !== null) v.beam(beam); v.soak(2, 0); }, [t, beam]);
     // numbers: 30 s, every frame
     const stats = await p.evaluate(() => {
       const v = window.__village; let prev = null, mask = null, worst = 0, big = 0, changed = [], n = 0, ys = [], rs = [], maxDy = [0, 0], maxDr = [0, 0], last = null;
@@ -49,13 +59,13 @@ const path = require('path'), fs = require('fs'), { execFileSync } = require('ch
     }
     execFileSync('python3', ['-c', `
 from PIL import Image
-fs=[Image.open(${JSON.stringify(dir)}+'/f%02d.png'%k).crop((560,260,960,720)) for k in range(12)]
+fs=[Image.open(${JSON.stringify(dir)}+'/f%02d.png'%k).crop((440,40,960,560)) for k in range(12)]
 w,h=fs[0].size
-sheet=Image.new('RGB',(w*6,h*2))
-for k,f in enumerate(fs): sheet.paste(f,((k%6)*w,(k//6)*h))
+sheet=Image.new('RGB',(w*4,h*3))
+for k,f in enumerate(fs): sheet.paste(f,((k%4)*w,(k//4)*h))
 sheet.save(${JSON.stringify(path.join(out, `water-${crt ? 'crt-' : ''}${name}-sheet.png`))})`]);
     await p.close();
   }
-  console.log('errors:', JSON.stringify(errs));
+  console.log('errors:', JSON.stringify(errs)); console.log(bad ? 'GUARD FAILED' : 'GUARD OK: no cell over the limit, every frame');
   await b.close();
 })();

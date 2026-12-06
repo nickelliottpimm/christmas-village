@@ -332,6 +332,7 @@ window.__village = {
   },
   tripState: () => village.tripState(),
   holdTrain: on => village.holdTrain(on),   // test: freeze the train where it stands
+  waterStats: () => village.waterStats(),
   boatState: () => village.boatState(),
   trackProbe: () => village.trackProbe(), lineSy: (k, X) => village.lineSy(k, X), villageSy: X => village.villageSy(X), treeCheck: k => village.treeCheck(k),   // test: the track under the loco, the lines, trees near the line
   deerState: () => village.deerState(),
