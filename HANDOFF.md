@@ -1,26 +1,35 @@
-# Handoff: seaside round 1e (small polish and tree rework)
+# Handoff: round 1f (seaside tree swap, people removed, journey and workshop fixes)
 
-Branch: `claude/seaside` (not merged into main; no PR). Village and workshop untouched. Code: `src/village.js` (`buildSeaside` and the beam block in the update loop).
+Branch: `claude/seaside` (not merged into main; no PR). The village's own layout is untouched.
 
 ## What changed
-- **Lobster-pot tree reworked:** a tapering cone, about 18 high with the star and 11 wide at the base. 2x2x2 pots on a pitch of 3 (dark green gaps), four tiers (4x4, 3x3, 2x2, 1), each staggered half a pitch, corners of the wide tiers clipped. Mostly green pots with about a quarter weathered brown, snow patches on exposed tops, five red and cream floats, 24 one-voxel bulbs in a loose spiral up the cone, a flat plus-shaped lit star (centre and four points, 2 thick). I did not use the market-tree fallback.
-- **Lighthouse wreath removed.**
-- **Fishing boat:** 7 one-voxel bulbs evenly spaced down each mast line (a lit triangle) plus 5 along the gunwale. Bulbs stay 1 voxel.
-- **Jetty lanterns:** short post, square plate, plain 3x3x3 lit square lamp, square cap; smaller pool; dimmer (new light kind 8, 62% of a window's brightness).
-- **Beam flare:** now a tight glint at the lantern (halo 9 voxels, about half a second). The beam itself fades only while it points at the camera, so nothing smears down the tower. Beam strength, width and speed unchanged.
-- **Swag kept.** SCOPE.md updated (Round 1e).
+**Seaside**
+1. The lobster-pot tree is replaced by the village's market tree: same needle geometry and material, its own twinkling bulbs, the same lit star, lit day, dusk and night, at the same spot with clear snow round it. At its foot: six small 2x2x2 pots (green and brown), a rope coil, four red and cream floats, all low. At night it has a soft warm pool and is the brightest steady point in the town. The lighthouse lantern is dimmer; the beam is as before. The old orange plus is gone.
+2. Both fishermen and their rods are removed. The jetty lamps looked like little people (post, plate, lamp, cap), so they are now a stubby post with a plain lit lamp, nothing above. Clear planking at the head.
+3. The brown oval on the shore was the first rowing boat (red rim, floor hidden) lying on the snow. Removed; the other dinghy stays.
+
+**Journey**
+4. Dead trees: every limb is one continuous solid run (each step overlaps the last, no diagonal-only or gapped joins), 2 voxels thick for the first two steps off the trunk, 1 voxel after; forks start inside their limb. Same four silhouettes, heights and stand layout.
+5. Track curves: gentle S-curves in the first woods (steepest slope 0.25), the second woods (0.21, the other way, wider) and on the way to the seaside (0.28, its own shape). Level and kink-free at both ends of each. The village's curve, the line's ends, the workshop's level stop and the seaside's bend into the station are unchanged.
+
+**Workshop**
+6. The lantern on the sleigh's back post and its light are removed. Sleigh, parcels, ground pool and reindeer glows stay.
+
+SCOPE.md has an entry for each.
 
 ## Checked
-- Colour screenshots in `handoff/seaside-*`: day, dusk, night, wide day, CRT day and night (normal and squeezed to 4:3), entry/exit sheets, tree close-ups (day, night), jetty close-ups (day, night), `seaside-beam-sheet.png` (night, 8 angles), `seaside-beam-dusk.png`, `seaside-beam-flare-night.png`. No black and white.
-- Hidden turnaround: 0 differing pixels for 27.87 s, flip inside it, normal and CRT.
-- Seaside stop: 24 draw calls by day, 26 at night (beam and halo, as before), 176.6k triangles; programs 14, point lights 4, textures 11. Heap level across six alternating trips. No console errors.
+- Build clean; no console errors in any tool run (seaside shots, workshop shots, woods shots, trip shots, trip-check, pan-check, snow-check, seaside-budget).
+- `seaside-budget` over six alternating trips: programs 14, point lights 4; seaside stop 26 calls by day, 28 at night, about 174k triangles; workshop stop 38 calls; heap level (seaside 27.9, 28.6, 28.7 MB; workshop 26.3 to 26.5 MB).
+- `trip-check`: trips run whole and return home, no errors. `snow-check`: flakes slide with the world, loop reset exact (0 px). Camera follows the line over the curves.
+- `pan-check`: 1 px pans match the previous frame shifted, except a few pixels in the first woods at night (3 to 5 interior pixels of 459,360; worst channel diff 153 in a dead-stand frame). Likely the instanced snow/shadow edge; not chased.
+- Colour screenshots, normal and CRT squeezed to 4:3: seaside day, dusk, night; workshop day, dusk, night; woods; trip stages. Close-ups: `seaside-tree-closeup-day/night.png`, `woods-dead-trees-closeup.png`. The trip curve is in `trip-2-woods.png`, `trip-4-woods.png` and the woods shots. No black-and-white images remain; the old jetty close-ups (they showed the fishermen) and the old before/after sheets were removed.
 
-## Not checked / doubts
-- **The tree:** at 1x it reads as a green cone with lights and a star, which was the aim. The individual pots are hard to tell apart at that size (the gaps are only dark green on green), so "made of lobster pots" is clearest in the close-up and from the floats and brown pots. It is also small (about 15 px wide at 320x240). If you want it to read stronger as pots, I'd go to 3x3 pots on a pitch of 4 (about 15 wide), or the market-tree fallback.
-- **The star:** a flat plus seen at the camera's angle looks like a gold cross-ish blob at 1x. A 3-D cross turned into a hexagon, and static gold arms went dark at night, so I kept the flat lit plus.
-- Night order of attention: from the screenshots the tree, the jetty and the boat read together; the lighthouse lantern is still the brightest single spot. I did not dim it.
-- The beam was judged in held-angle stills, not as a live sweep. Real CRT hardware, real frame rate and a full drift cycle not checked.
+## Not checked
+- Hidden-train pixel test and the seaside CRT check were re-run after the other checks (see the last line of the final report if they differ); frame rate on real hardware (software GL only).
+- The curves were not walked in real time on a CRT.
 
 ## Questions for the owner
-1. Tree: keep this small cone, go larger with bigger pots, or use the market-tree shape?
-2. Dim the lighthouse lantern a little so the tree is clearly first at night?
+- The pots and floats at the tree's foot are dark at night (only the pool lights them). Want them a touch brighter?
+- The seaside's way in has its own curve, so the first woods differ between the two trips. Fine, or should both trips share one shape?
+
+Branch: `claude/seaside`

@@ -45,8 +45,14 @@ const HALT_A = TRACK_LOW_SX, CROSSING_A = -32, BRIDGE_A = 55; // screen x of the
 // a halt at TRIP_B, more woods, then the village again (at +TRIP_L), arriving from the left. Level in the woods;
 // it eases from the right-hand level (-22) to the left-hand level (-24) out of sight in the second woods.
 const TRIP_L = 1340, TRIP_B = 670;
+// Gentle S-curves through the woods so the train is rarely seen side-on: a sine of n half-waves between two level points,
+// windowed by sin^2 so the line leaves and joins level with no kink. Steepest slope = amp * 2 pi n / length (kept near 0.3,
+// the village's own S-curve). A different shape in each stretch: the first woods (out to the workshop's level stop, 1.5 waves,
+// up first), the second woods (back to the village, 1 wave, down first, wider), and the way to the seaside (2 waves, shorter).
+const wave = (X, X0, X1, amp, n) => X <= X0 || X >= X1 ? 0 : amp * Math.sin(2 * Math.PI * n * (X - X0) / (X1 - X0)) * Math.sin(Math.PI * (X - X0) / (X1 - X0)) ** 2;
+const WOODS_1 = X => wave(X, 120, 560, 13, 1.5), WOODS_2 = X => wave(X, 780, 1220, -15, 1), WOODS_SEA = X => wave(X, 140, 520, 8.5, 2);
 const tripSy = X => X <= 120 ? trackSy(X) : X >= TRIP_L - 120 ? trackSy(X - TRIP_L)
-  : TRACK_RIGHT + (TRACK_LEFT - TRACK_RIGHT) * smooth(900, 1100, X);
+  : TRACK_RIGHT + (TRACK_LEFT - TRACK_RIGHT) * smooth(900, 1100, X) + WOODS_1(X) + WOODS_2(X);
 // the centre line in the world, sampled every 1 unit of screen x, with arc length along it
 const Gf = (sx, sy) => { const v = sx / SXK, u = (-7 * CY - sy) / K; return [(u + v) / 2, (u - v) / 2]; };
 
@@ -61,7 +67,7 @@ const [SEA_OX, SEA_OZ] = Gf(SEA_XC - 36, 6).map(Math.round);                    
 const SEA_LS = 58;                                                                 // the station's length along the track
 const SEA_X1 = SXK * (SEA_OX - SEA_OZ), SEA_Y1 = -7 * CY - (SEA_OX + SEA_OZ) * K;  // screen position of the open end
 const SEA_XB = SEA_X1 - (SEA_Y1 + 22) * 4;                                         // the bend starts here (level -22, easing to slope 0.5)
-const seaSy = X => X <= SEA_XB ? tripSy(X) : X < SEA_X1 ? TRACK_RIGHT + 0.5 * (X - SEA_XB) ** 2 / (2 * (SEA_X1 - SEA_XB)) : SEA_Y1 + 0.5 * (X - SEA_X1);
+const seaSy = X => X <= SEA_XB ? TRACK_RIGHT + WOODS_SEA(X) : X < SEA_X1 ? TRACK_RIGHT + 0.5 * (X - SEA_XB) ** 2 / (2 * (SEA_X1 - SEA_XB)) : SEA_Y1 + 0.5 * (X - SEA_X1);
 // the coast, in screen units from the view's centre: a stepped shore (bands of 12, jogs of 4), a rocky point with
 // the lighthouse, the sea beyond. Used by the ground, the woods (nothing in the water) and the scene.
 const seaStep = sy => 4 * Math.round((hash(Math.floor((sy + 90) / 12), 7) - 0.5) * 3);
@@ -264,36 +270,38 @@ if (aSnow.x >= 0.0) {
   m.customProgramCacheKey = () => 'pine-snow-patches';
   return m;
 }
-// dead trees: dark trunk (2x2) with long, forked, uneven limbs that climb up and out in steps. Every part is at least
-// 1 voxel thick (a cube is ~2.8 px across); no snow. A limb is a staircase of boxes: `run` across and `rise` up per step,
-// each box 0.5 longer than its stride so neighbours overlap and the limb is solid. A fork leaves a limb part-way up,
-// steeper or shallower than it and half a unit to one side, so no two faces share a plane.
+// dead trees: dark trunk (2x2) with long, forked, uneven limbs that climb up and out in steps. No snow. A limb is one continuous
+// solid run: every step is a box that overlaps the one before it by a full voxel in length and by at least a voxel in height
+// (the step's height is never less than its rise), so each step shares a face with the next and there are no diagonal-only or
+// gapped joins. A limb is 2 voxels thick (up and across) for its first two steps off the trunk and never thinner than 1 voxel
+// after. A fork starts inside a step of its limb (its first box overlaps that step) and climbs steeper or shallower, 1 voxel thick.
 function deadGeometry(kind) {
   const parts = [], M = new THREE.Matrix4(), D = C.deadwood, D2 = C.deadwood2;
   const box = (w, h, d, x, y, z = 0, c = D) => parts.push(tagSnow(colorBox(w, h, d, c, M.makeTranslation(x, y + h / 2, z))));
-  // axis 'x' or 'z', dir +1/-1, from distance d0 along the axis, height y0; off = sideways offset
-  const limb = (axis, dir, d0, y0, n, rise = 1, off = 0, fork = null) => {
+  // axis 'x' or 'z', dir +1/-1, from distance d0 along the axis, height y0; root: leaves the trunk (starts at its axis)
+  const limb = (axis, dir, d0, y0, n, rise = 1, fork = null, root = true) => {
     const run = rise === 1 ? 1.5 : 1;
     for (let i = 0; i < n; i++) {
-      const c = dir * (d0 + run * i + (run + 0.5) / 2), y = y0 + rise * i;
-      if (axis === 'x') box(run + 0.5, 1, 1, c, y, off); else box(1, 1, run + 0.5, off, y, c);
-      if (fork && fork[0] === i) limb(axis, dir, d0 + run * i + 0.5, y + 1, fork[1], rise === 1 ? 2 : 1, off + (dir > 0 ? 0.5 : -0.5), null);
+      const a0 = i === 0 && root ? 0 : d0 + run * i - 1, a1 = d0 + run * (i + 1);
+      const t = root && i < 2 ? 2 : 1, h = Math.max(rise, t), y = y0 + rise * i, c = dir * (a0 + a1) / 2, zc = t === 2 ? 0 : 0.5;
+      if (axis === 'x') box(a1 - a0, h, t, c, y, zc); else box(t, h, a1 - a0, zc, y, c);
+      if (fork && fork[0] === i) limb(axis, dir, d0 + run * i + 1, y + h - 1, fork[1], rise === 1 ? 2 : 1, null, false);
     }
   };
   const stem = (h, c = D2, x = 0) => box(2, h, 2, x, 0, 0, c);
   if (kind === 0) {            // tall, bare spruce: limbs alternate down the trunk, the upper ones short
     stem(16); box(1, 6, 1, 0, 16);
-    limb('x', 1, 1, 6, 4, 1, 0, [1, 2]); limb('x', -1, 1, 10, 3, 2); limb('z', 1, 1, 8, 3, 1, 0, [1, 2]);
+    limb('x', 1, 1, 6, 4, 1, [1, 2]); limb('x', -1, 1, 10, 3, 2); limb('z', 1, 1, 8, 3, 1, [1, 2]);
     limb('x', -1, 1, 14, 2); limb('x', 1, 1, 16, 2); limb('z', -1, 1, 12, 2);
   } else if (kind === 1) {     // medium, a jog in the trunk, a broken top
     stem(8); box(2, 5, 2, 0.5, 8, 0, D2); box(1, 2, 1, 1, 13);
-    limb('x', -1, 1, 5, 5, 1, 0, [3, 2]); limb('x', 1, 1, 8, 3, 2); limb('z', -1, 1, 10, 2);
+    limb('x', -1, 1, 5, 5, 1, [3, 2]); limb('x', 1, 1, 8, 3, 2); limb('z', -1, 1, 10, 2);
   } else if (kind === 2) {     // short, the trunk forks in two at once, one fork longer
     stem(5);
-    limb('x', -1, 0, 5, 4, 2, 0, [2, 2]); limb('x', 1, 0, 5, 3, 1, 0, [1, 2]); limb('z', 1, 1, 7, 2);
+    limb('x', -1, 0, 5, 4, 2, [2, 2]); limb('x', 1, 0, 5, 3, 1, [1, 2]); limb('z', 1, 1, 7, 2);
   } else {                     // tallest and slimmest: a few limbs, a Y at the crown
     stem(20); box(1, 6, 1, 0, 20);
-    limb('x', 1, 1, 9, 3, 1, 0, [1, 2]); limb('x', -1, 1, 14, 2); limb('z', 1, 1, 12, 2);
+    limb('x', 1, 1, 9, 3, 1, [1, 2]); limb('x', -1, 1, 14, 2); limb('z', 1, 1, 12, 2);
     limb('x', 1, 0, 20, 2, 2); limb('x', -1, 0, 21, 2, 2);
   }
   return mergeGeometries(parts);
@@ -1295,8 +1303,6 @@ export function buildVillage(world) {
     SB(7, 12, 12, 12, 2, 5, C.sack); SB(8, 11, 13, 13, 3, 4, C.sack); SB(9, 10, 14, 14, 3, 4, C.red); SB(9, 10, 15, 15, 3, 4, C.sack);
     gift(SXL + 1, 6, SZ0 - 17, 5, 3, 4, C.elfBlue, C.cream);                                           // a parcel in the front
     gift(8, 0, -27, 5, 4, 5, C.red, C.gold); gift(13, 0, -25, 4, 4, 4, C.elfBlue, C.cream); gift(9, 4, -26, 4, 3, 4, C.giftGreen, C.gold); // and a neat group on the snow beside it, off the path
-    SB(1, 1, 16, 18, 7, 7, C.iron);                                                                    // lantern post at the back
-    light(lm(SXL + 7.5, 19.5, SZ0 - 0.5, 3, 3, 3), 1);
     discs.push(lm(SXL + 4, 0.4, SZ0 - 12, 14, 32, 1, 0, -Math.PI / 2));                               // warm on the snow round it
 
     /* three reindeer in a line in front of the sleigh (the village's shapes), facing -z. Only bodies and legs are here;
@@ -1643,10 +1649,8 @@ export function buildVillage(world) {
       for (const x of [E - 5, E - 3]) for (const z of [W0 - 6, W0 - 1, W1, W1 + 5]) v.box(x, -3, z, x + 1, -1, z + 1, C.post);
       // lanterns: one at the shore end, one at the head; a soft pool on the planking round each (kept inside the deck)
       const lantern = (x, z) => {
-        v.box(x, 2, z, x + 1, 6, z + 1, C.post);                                  // a short post, 2 x 2
-        v.box(x - 1, 7, z - 1, x + 2, 7, z + 2, C.iron);                          // a square plate 4 x 4
-        light(lm(x + 1, 9.5, z + 1, 3, 3, 3), 8);                                 // the lamp: a plain 3 x 3 x 3 square, lit, dimmer than the windows
-        v.box(x - 1, 11, z - 1, x + 2, 11, z + 2, C.iron);                        // and a square cap 4 x 4
+        v.box(x, 2, z, x + 1, 3, z + 1, C.post);                                  // a stubby post, 2 x 2 and 2 high, so it cannot read as a figure
+        light(lm(x + 1, 5.5, z + 1, 3, 3, 3), 8);                                 // the lamp: a plain 3 x 3 x 3 square, lit, dimmer than the windows
         discs.push(lm(x + 1, 2.12, z + 1, 5, 5, 1, 0, -Math.PI / 2));            // a small soft pool on the planking
       };
       lantern(jx + 5, W1 - 3); lantern(E - 4, jz - 1);
@@ -1654,16 +1658,6 @@ export function buildVillage(world) {
       const barrel = (x, z) => { v.box(x, 2, z, x + 2, 5, z + 2, C.timber2); v.box(x, 3, z, x + 2, 3, z + 2, C.iron); v.box(x, 6, z, x + 2, 6, z + 2, C.timber); };
       const pot = (x, z) => { v.box(x, 2, z, x + 3, 3, z + 2, C.timber2); v.box(x + 1, 4, z, x + 2, 4, z + 2, C.timber); v.box(x, 2, z, x + 3, 2, z, C.iron); };
       barrel(jx + 11, W0 + 1); barrel(jx + 14, W0 + 1); barrel(jx + 12, W0 + 4); pot(jx + 17, W0 + 1); pot(jx + 17, W0 + 4);
-      // two fishermen seated at the head's end, facing out, each with a rod (2 voxel steps, rising out over the water)
-      const fisher = (pz, coat, hat) => {
-        v.box(E - 5, 2, pz, E - 2, 3, pz + 2, C.post);                    // thighs along the deck
-        v.box(E - 5, 4, pz, E - 4, 7, pz + 2, coat);                      // torso
-        v.box(E - 5, 8, pz, E - 4, 9, pz + 1, C.skin);                    // head
-        v.box(E - 5, 10, pz, E - 4, 11, pz + 1, hat);                     // a woollen hat
-        v.box(E - 3, 5, pz, E - 2, 6, pz + 1, coat);                      // an arm forward
-        for (let k = 0; k < 8; k++) v.set(E - 1 + k, 6 + (k >> 1), pz, C.straw);   // the rod: one voxel thick, tan against the water, angled out over open water
-      };
-      fisher(jz - 8, C.hutRed, C.gold); fisher(jz + 5, C.hutBlue, C.red);
       // fairy lights on the jetty: short rail posts along both edges of the walkway and at the head's ends, a bulb on each
       for (let x = jx + 7; x < E - 7; x += 4) { const z = (x - jx) % 8 === 7 ? W0 : W1 - 1; v.box(x, 2, z, x + 1, 5, z + 1, C.timber); bulb(x + 1, 7, z + 1); }   // alternating sides, 4 apart
       // two rowing boats moored alongside, clear of the deck with water showing all round: 14 long, 6 wide, afloat (waterline SEA_Y), seats and oars
@@ -1678,7 +1672,7 @@ export function buildVillage(world) {
         }
         for (const k of [3, 7]) v.box(bx + k, SEA_Y + 1, bz - 2, bx + k + 1, SEA_Y + 1, bz + 1, C.timber);   // seats, 2 wide
       };
-      boat(jx + 5, W1 + 9, C.carriage, C.cream); boat(jx + 21, W1 + 11, C.hutBlue, C.cream);
+      boat(jx + 21, W1 + 11, C.hutBlue, C.cream);   // one dinghy only: the second, red-rimmed one lay on the shore and read as a brown oval
       // the fishing boat, moored off the head: 22 long, 9 wide, a wheelhouse, a short mast and a line of lights from its top down to bow and stern
       {
         const FL = 22, [cbx, bz] = wp(50, -13), bx = cbx - 11, hwMax = 4.5;
@@ -1708,54 +1702,37 @@ export function buildVillage(world) {
       }
     }
 
-    /* ---- Christmas dressing: the lobster-pot tree in open snow, and the net and the fish rack moved onto the shore ---- */
+    /* ---- Christmas dressing: the village's market tree (shared needles, bulbs and star) in open snow, dressed at its foot with pots, rope and floats ---- */
+    const [tx, tz] = wp(3, -2);
     {
-      // a tapering cone of stacked lobster pots, 18 high with its star, 11 wide at the base. Pots are 2 x 2 x 2 on a pitch of 3, so a
-      // dark gap shows between them; four tiers of 4 x 4, 3 x 3, 2 x 2 and 1 pots, each staggered half a pitch from the one below,
-      // the corners of the wide tiers clipped so the outline is stepped and round
-      const [tx, tz] = wp(3, -2);
-      const TIERS = [4, 3, 2, 1], PITCH = 3, TH = 3;
-      const rects = TIERS.map((n, t) => {
-        const span = PITCH * n - 1, lo = -(span >> 1), out = [];
-        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-          if (n >= 3 && (i === 0 || i === n - 1) && (j === 0 || j === n - 1)) continue;   // clipped corners
-          out.push({ i, j, t, x: tx + lo + PITCH * i, z: tz + lo + PITCH * j, y: t * TH, n });
-        }
-        return { n, lo, span, out };
-      });
-      v.box(tx - 1, 0, tz - 1, tx, 13, tz, C.trunk);                                     // a pole through the middle, up to the star
-      rects.forEach(({ lo, span, n, out }, t) => {
-        if (span > 3) v.box(tx + lo + 1, t * TH, tz + lo + 1, tx + lo + span - 2, t * TH + 2, tz + lo + span - 2, C.pine);   // the dark green core the gaps show
-        for (const p of out) {
-          const brown = hash(p.i + 5 * t, p.j, 61) < 0.28, above = t + 1 < rects.length ? rects[t + 1].out : [];
-          const covered = above.some(q => q.x < p.x + 2 && q.x + 2 > p.x && q.z < p.z + 2 && q.z + 2 > p.z);
-          v.box(p.x, p.y, p.z, p.x + 1, p.y, p.z + 1, brown ? C.deadwood : C.giftGreen);                                  // the pot's lower half
-          v.box(p.x, p.y + 1, p.z, p.x + 1, p.y + 1, p.z + 1, !covered && hash(p.x, p.z, 62) < 0.42 ? C.snow : brown ? C.deadwood2 : C.pine2);   // its top, a little snow on the edges
-        }
-      });
-      // floats: 2 x 2 x 2, red and cream only, a few, hung on the camera's two faces
-      const hang = (t, face, k, c) => {
-        const o = rects[t].out.filter(p => face === 'x' ? p.i === rects[t].n - 1 : p.j === rects[t].n - 1)[k];
-        if (!o) return;
-        if (face === 'x') v.box(o.x + 2, o.y, o.z, o.x + 3, o.y + 1, o.z + 1, c); else v.box(o.x, o.y, o.z + 2, o.x + 1, o.y + 1, o.z + 3, c);
-      };
-      hang(0, 'x', 1, C.red); hang(0, 'z', 2, C.cream); hang(1, 'x', 0, C.cream); hang(1, 'z', 1, C.red); hang(2, 'x', 1, C.red);
-      // fairy lights: 1-voxel bulbs in a loose spiral up the cone (warm and a few colours), not outlining the tiers
-      const cols = [1, 4, 0, 1, 3, 1, 2, 4];
-      for (let i = 0; i < 24; i++) {
-        const f = (i + 0.5) / 24, y = 1 + f * 10.5, r = 5.4 - 4.3 * (y / 11.5) + 1.4, th = f * Math.PI * 2 * 2.3 - 0.35;
-        bulb(tx + Math.cos(th) * r, y, tz + Math.sin(th) * r, cols[i % cols.length]);
+      light(lm(tx, TREE.starY, tz, 2, 2, 2), 3);                                          // the same lit star, day and night
+      // a ring of small pots (2 x 2 x 2, green and brown), a rope coil and a few red and cream floats, all kept low and clear of the needles
+      const pots = [[9, 1, 0], [6, 7, 1], [-3, 9, 0], [-9, 2, 1], [-5, -7, 0], [4, -8, 1]];
+      for (const [dx, dz, brown] of pots) {
+        const x = tx + dx, z = tz + dz;
+        v.box(x, 0, z, x + 1, 1, z + 1, brown ? C.deadwood : C.giftGreen);
+        v.box(x, 2, z, x + 1, 2, z + 1, brown ? C.deadwood2 : C.pine2);
       }
-      // the star: a flat plus of five 2 x 2 x 2 blocks (centre and four points), 2 thick, all lit
-      const sy = 15;
-      for (const [dx, dy] of [[0, 0], [-2, 0], [2, 0], [0, 2], [0, -2]]) light(lm(tx + dx, sy + 1 + dy, tz, 2, 2, 2), 3);   // a flat plus, 2 thick, lit: kind 3
-      discs.push(lm(tx, 0.45, tz, 26, 26, 1, 0, -Math.PI / 2));   // a warm soft pool on the snow round its foot at night
+      // the rope coil: a flat ring two voxels wide, one high, in the straw colour, with the snow showing through its middle
+      for (let x = 0; x < 6; x++) for (let z = 0; z < 6; z++) {
+        const hole = x >= 2 && x <= 3 && z >= 2 && z <= 3;
+        if (!hole && !((x === 0 || x === 5) && (z === 0 || z === 5))) v.set(tx + 3 + x, 0, tz - 6 + z, C.sack);
+      }
+      v.box(tx + 3, 1, tz - 4, tx + 4, 1, tz - 3, C.sack);
+      // floats
+      const floats = [[8, 4, C.red], [0, 9, C.cream], [-9, -3, C.red], [1, -8, C.cream]];
+      for (const [dx, dz, c] of floats) v.box(tx + dx, 0, tz + dz, tx + dx + 1, 1, tz + dz + 1, c);
+      discs.push(lm(tx, 0.45, tz, 30, 30, 1, 0, -Math.PI / 2));   // a warm soft pool on the snow round its foot at night
     }
 
     const mesh = v.mesh(chunkMat);
     mesh.castShadow = true; mesh.receiveShadow = true;
     g.add(mesh);
     g.add(coastMesh());
+    const treeMesh = new THREE.Mesh(TREE.geo, TREE.mat); treeMesh.position.set(tx - TREE.px, 0, tz - TREE.pz); g.add(treeMesh);
+    const tOff = new THREE.Matrix4().makeTranslation(tx - TREE.px, 0, tz - TREE.pz), tFair = new THREE.InstancedMesh(fairy.geometry, fairy.material, TREE.fairy.length);
+    TREE.fairy.forEach((m, i) => { tFair.setMatrixAt(i, m.clone().premultiply(tOff)); tFair.setColorAt(i, DARK); });
+    tFair.frustumCulled = false; g.add(tFair);
     const lampM = new THREE.InstancedMesh(wsBox, windows.material, lights.length);
     lights.forEach((m, i) => { lampM.setMatrixAt(i, m); lampM.setColorAt(i, DARK); });
     lampM.frustumCulled = false; g.add(lampM);
@@ -1765,7 +1742,7 @@ export function buildVillage(world) {
     const discMesh = instanced(windows.geometry, wsDiscMat, discs); discMesh.instanceColor = null; g.add(discMesh);
     const beamMesh = new THREE.InstancedMesh(windows.geometry, beamMat, 1), haloMesh = new THREE.InstancedMesh(windows.geometry, haloMat, 1);
     for (const m of [beamMesh, haloMesh]) { m.setColorAt(0, DARK); m.frustumCulled = false; m.visible = false; m.renderOrder = 2; g.add(m); }
-    sea = { lampM, kinds, spillMesh: null, poolMesh, spillK, poolK, nSpill: 0, nPool: poolL.length, beam: { mesh: beamMesh, halo: haloMesh, x: beamAt[0], y: beamAt[1], z: beamAt[2] } };
+    sea = { tree: { mesh: tFair, d: TREE.fairyD }, lampM, kinds, spillMesh: null, poolMesh, spillK, poolK, nSpill: 0, nPool: poolL.length, beam: { mesh: beamMesh, halo: haloMesh, x: beamAt[0], y: beamAt[1], z: beamAt[2] } };
     for (let k = 0; k < WS_PUFFS; k++) vent.toArray(puffO, (nHouse + STEAM + k) * 3);
     g.userData.sea = true;
   }
@@ -1992,7 +1969,7 @@ export function buildVillage(world) {
           else if (k === 1) col.copy(GLASS).lerp(LAMP, lampOn);
           else if (k === 3) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn);
           else if (k === 8) col.copy(GLASS).lerp(LAMP, lampOn).multiplyScalar(0.62);   // the jetty's lamps: quieter than the windows and the tree
-          else if (k === 7) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn).lerp(FLARE, flare * 0.7);   // the lighthouse lantern, flaring as the beam comes round
+          else if (k === 7) col.copy(WARM).multiplyScalar(0.62 + 0.12 * lampOn).lerp(FLARE, flare * 0.6);   // the lighthouse lantern, flaring as the beam comes round
           else if (k === 5) col.copy(DARK).lerp(WARM, 0.28 + 0.2 * lampOn);             // the station's lit inside, seen through its open end: quiet
           else if (k === 6) col.copy(DARK).lerp(WARM, 0.34 + 0.2 * lampOn);             // the station's windows: dim
           else col.copy(DARK).lerp(FAIRY[(k / 10 | 0) % FAIRY.length], 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + k * 0.37));
@@ -2005,6 +1982,11 @@ export function buildVillage(world) {
       }
       if (ws) { // the workshop's copy of the market tree: its bulbs twinkle as the village's do, all day
         const { mesh, d } = ws.tree;
+        for (let i = 0; i < d.length; i++) mesh.setColorAt(i, col.copy(DARK).lerp(FAIRY[d[i] % FAIRY.length], 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + d[i] * 2.1)));
+        mesh.instanceColor.needsUpdate = true;
+      }
+      if (sea) { // the seaside's copy of the market tree
+        const { mesh, d } = sea.tree;
         for (let i = 0; i < d.length; i++) mesh.setColorAt(i, col.copy(DARK).lerp(FAIRY[d[i] % FAIRY.length], 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + d[i] * 2.1)));
         mesh.instanceColor.needsUpdate = true;
       }
