@@ -327,7 +327,7 @@ window.__village = {
   // hide falling snow and smoke (they are random), so two screenshots can be compared pixel for pixel
   calm: on => { snow.visible = !on; village.calm(on); },
   drift: (on, x = 0, y = 0) => { driftOn = on; if (!on) { driftX = x; driftY = y; setFrustum(); } }, // hold still, or at an offset
-  deer: pose => village.setDeer(pose),
+  deer: (pose, dir) => village.setDeer(pose, dir),
   trip: kind => village.requestTrip(kind), // 'seaside', 'workshop', or none: the next in turn
   beam: a => village.setBeam(a),           // test: hold the lighthouse beam at an angle (radians), or null to let it turn
   hideTrain: on => village.hideTrain(on),  // test: hide the train and its steam, to compare frames with and without it

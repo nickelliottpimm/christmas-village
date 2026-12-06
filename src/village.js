@@ -782,7 +782,8 @@ export function buildVillage(world) {
     return { hx: x, hz: z, hdir: rot, x, z, dir: rot, stag: !!opt.stag, state: ['graze', 'up', 'look'][i % 3], t: 1.5 + i * 1.3,
       look: 0, walkLeft: 0, legT: 0, forced: false };
   });
-  const ZERO = new THREE.Matrix4().makeScale(0, 0, 0), dM = new THREE.Matrix4(), hM = new THREE.Matrix4(), pM = new THREE.Matrix4();
+  const ZERO = new THREE.Matrix4().makeScale(0, 0, 0), dM = new THREE.Matrix4(), hM = new THREE.Matrix4(), pM = new THREE.Matrix4(), aM = new THREE.Matrix4();
+  const ANT_C = new THREE.Vector3(4, 10.5, 0); // the antlers' middle in the deer parts' frame (the turn about it keeps the bar square to the body)
   const dQ = new THREE.Quaternion(), dV = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1), PIVOT = new THREE.Vector3(2.5, 6, 0);
   const STEP = [[1, 0], [0, -1], [-1, 0], [0, 1]]; // world step for facing 0..3 (+x, -z, -x, +z)
   const LOOK = [0.75, 0, -0.75, 0];                  // head turn while looking round: left, ahead, right, ahead
@@ -828,7 +829,9 @@ export function buildVillage(world) {
         .multiply(pM.makeTranslation(-PIVOT.x, -PIVOT.y, -PIVOT.z));
       deerMesh.up.setMatrixAt(i, head === 'up' ? hM : ZERO);
       deerMesh.down.setMatrixAt(i, head === 'down' ? dM : ZERO);
-      deerMesh.antUp.setMatrixAt(i, d.stag && head === 'up' ? hM : ZERO);
+      // the antlers go with the head but keep the body's heading: turned with the head, at a turn of about 45 degrees the pair lines up along the view and reads as one horn
+      aM.copy(hM).multiply(pM.makeTranslation(ANT_C.x, ANT_C.y, ANT_C.z)).multiply(pM.makeRotationY(-d.look)).multiply(pM.makeTranslation(-ANT_C.x, -ANT_C.y, -ANT_C.z));
+      deerMesh.antUp.setMatrixAt(i, d.stag && head === 'up' ? aM : ZERO);
       deerMesh.antDown.setMatrixAt(i, d.stag && head === 'down' ? dM : ZERO);
     }
     for (const k in deerMesh) deerMesh[k].instanceMatrix.needsUpdate = true;
@@ -1122,7 +1125,7 @@ export function buildVillage(world) {
      compiles on arrival). The elves' animation (two leg poses, carried parcels, a dropped pile) was taken out in the
      freeze; it is recoverable from commit 3388449 (elfAt, runWorkshop, ELF_GEO, PARCEL_GEO). */
   const DEER_ZC = [-48, -63, -78]; // the team, nearest the sleigh first; the lead is the last, farthest
-  const HEAD_GEO = mergeGeometries([DEER_GEO.up, DEER_GEO.antUp]);                                  // neck, head, antlers
+  const HEAD_GEO = DEER_GEO.up;                                                                      // neck and head; the antlers are a mesh of their own (they keep the body's heading, as the stag's do)
   const HEAD_PAT = [[0, 0, 3.2], [0.75, 0, 1.4], [0, 0, 2.2], [-0.75, 0, 1.4], [0, 0, 2.6], [0, -0.55, 3], [0, 0, 1.8]]; // yaw, pitch, seconds
   const HEAD_LEN = HEAD_PAT.reduce((a, p) => a + p[2], 0), HEAD_OFF = [0, 5.2, 10.4];
   const wH = new THREE.Matrix4(), wT = new THREE.Matrix4(), wS = new THREE.Vector3();
@@ -1140,6 +1143,8 @@ export function buildVillage(world) {
       turnY(wH, 1, 1, 0, DEER_ZC[i] + 1);
       wH.multiply(wT.makeTranslation(2.5, 6, 0)).multiply(wT.makeRotationY(HEAD_PAT[k][0])).multiply(wT.makeRotationZ(HEAD_PAT[k][1])).multiply(wT.makeTranslation(-2.5, -6, 0));
       w.headM.setMatrixAt(i, wH); w.headM.instanceMatrix.needsUpdate = true;
+      wH.multiply(wT.makeTranslation(ANT_C.x, ANT_C.y, ANT_C.z)).multiply(wT.makeRotationY(-HEAD_PAT[k][0])).multiply(wT.makeTranslation(-ANT_C.x, -ANT_C.y, -ANT_C.z));
+      w.antM.setMatrixAt(i, wH); w.antM.instanceMatrix.needsUpdate = true;
     }
   }
   const [WS_OX, WS_OZ] = Gf(WS_X, 0).map(Math.round);
@@ -1403,9 +1408,9 @@ export function buildVillage(world) {
     TREE.fairy.forEach((m, i) => { tFair.setMatrixAt(i, m.clone().premultiply(tOff)); tFair.setColorAt(i, DARK); });
     tFair.frustumCulled = false; wg.add(tFair);
     const mk = (geo, n) => { const m = new THREE.InstancedMesh(geo, deerMat, n); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; wg.add(m); return m; };
-    const headM = mk(HEAD_GEO, 3);
+    const headM = mk(HEAD_GEO, 3), antM = mk(DEER_GEO.antUp, 3);
     g.add(wg);
-    ws = { lampM, kinds, spillMesh, poolMesh, spillK, poolK, nSpill: spillL.length, nPool: poolL.length, headM, tree: { mesh: tFair, d: TREE.fairyD },
+    ws = { lampM, kinds, spillMesh, poolMesh, spillK, poolK, nSpill: spillL.length, nPool: poolL.length, headM, antM, tree: { mesh: tFair, d: TREE.fairyD },
       clock: 0, headK: [-1, -1, -1] };
     runWorkshop(0);
     for (let k = 0; k < WS_PUFFS; k++) smokeAt.toArray(puffO, (nHouse + STEAM + k) * 3);
@@ -2048,10 +2053,10 @@ export function buildVillage(world) {
     schedule: () => VISITS.slice(),
     tripState: () => ({ visits: visitLog.slice(), visitTotal, visitIdx, active: trip.active, want: trip.want, kind: trip.kind, last: trip.last, seaOpen: SEA_OPEN, seaStop: SEA_STOP, camX: trip.shownX, villageX: trip.villageX, chunks: [...chunks.keys()] }),
     // test hook: force every deer into a pose ('graze', 'up', 'lookL', 'lookR', 'walk' = mid-stride), or 'free'
-    setDeer(pose) {
+    setDeer(pose, dir) {   // dir (0..3): face that way instead of the home way
       for (const d of herd) {
         if (pose === 'free') { d.forced = false; d.state = 'up'; d.t = 1; continue; }
-        d.forced = true; d.state = pose; d.x = d.hx; d.z = d.hz; d.dir = d.hdir; d.legT = 0.3; // back home, facing its home way
+        d.forced = true; d.state = pose; d.x = d.hx; d.z = d.hz; d.dir = dir === undefined ? d.hdir : dir; d.legT = 0.3; // back home, facing its home way
       }
       runDeer(0);
     },
