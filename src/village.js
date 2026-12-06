@@ -271,39 +271,45 @@ if (aSnow.x >= 0.0) {
   m.customProgramCacheKey = () => 'pine-snow-patches';
   return m;
 }
-// dead trees: dark trunk (2x2) with long, forked, uneven limbs that climb up and out in steps. No snow. A limb is one continuous
-// solid run: every step is a box that overlaps the one before it by a full voxel in length and by at least a voxel in height
-// (the step's height is never less than its rise), so each step shares a face with the next and there are no diagonal-only or
-// gapped joins. A limb is 2 voxels thick (up and across) for its first two steps off the trunk and never thinner than 1 voxel
-// after. A fork starts inside a step of its limb (its first box overlaps that step) and climbs steeper or shallower, 1 voxel thick.
+// dead trees: dark trunk (2x2) with a few long, slim, forked limbs that climb up and out. No snow. A limb is a clean staircase: each step
+// is one voxel thick and one voxel tall (2 x 2 only for the first step off the trunk), 'adv' voxels further out and one higher than the
+// last, and overlaps it by exactly one voxel along the limb, so each step shares a face with the next: solid, with no bulges, jogs or gaps.
+// adv 2 is a shallow limb, adv 1 a steep one. A fork leaves the top of a step across the limb (toward or away from the camera), a clear
+// 90 degrees to it, and climbs as a thin staircase of its own. Few limbs, well apart, so the crown reads as branching, not as a mass.
 function deadGeometry(kind) {
   const parts = [], M = new THREE.Matrix4(), D = C.deadwood, D2 = C.deadwood2;
   const box = (w, h, d, x, y, z = 0, c = D) => parts.push(tagSnow(colorBox(w, h, d, c, M.makeTranslation(x, y + h / 2, z))));
-  // axis 'x' or 'z', dir +1/-1, from distance d0 along the axis, height y0; root: leaves the trunk (starts at its axis)
-  const limb = (axis, dir, d0, y0, n, rise = 1, fork = null, root = true) => {
-    const run = rise === 1 ? 1.5 : 1;
+  // one block: along `axis` from lo to hi, up from y by h, across from p0 by t
+  const seg = (axis, lo, hi, y, h, p0, t) => axis === 'x' ? box(hi - lo, h, t, (lo + hi) / 2, y, p0 + t / 2) : box(t, h, hi - lo, p0 + t / 2, y, (lo + hi) / 2);
+  // axis 'x' or 'z', dir +1/-1, d0 the first step's reach from the trunk's face, y0 its base; fork = [step, steps, side +1/-1]
+  const limb = (axis, dir, d0, y0, n, steep = false, fork = null) => {
+    const adv = steep ? 1 : 2, cross = axis === 'x' ? 'z' : 'x';
     for (let i = 0; i < n; i++) {
-      const a0 = i === 0 && root ? 0 : d0 + run * i - 1, a1 = d0 + run * (i + 1);
-      const t = root && i < 2 ? 2 : 1, h = Math.max(rise, t), y = y0 + rise * i, c = dir * (a0 + a1) / 2, zc = t === 2 ? 0 : 0.5;
-      if (axis === 'x') box(a1 - a0, h, t, c, y, zc); else box(t, h, a1 - a0, zc, y, c);
-      if (fork && fork[0] === i) limb(axis, dir, d0 + run * i + 1, y + h - 1, fork[1], rise === 1 ? 2 : 1, null, false);
+      const lo = i === 0 ? 0 : d0 + adv * i - 1, hi = d0 + adv * (i + 1), y = y0 + i, big = i === 0;
+      seg(axis, dir > 0 ? lo : -hi, dir > 0 ? hi : -lo, y, big ? 2 : 1, big ? -1 : 0, big ? 2 : 1);
+      if (fork && fork[0] === i) {
+        const [, m, side] = fork, p0 = dir > 0 ? lo + 1 : -(lo + 2);
+        for (let j = 0; j < m; j++) {
+          const flo = j === 0 ? 0 : 2 * j - 1, fhi = 2 * (j + 1);
+          seg(cross, side > 0 ? flo : 1 - fhi, side > 0 ? fhi : 1 - flo, y + 1 + j, 1, p0, 1);
+        }
+      }
     }
   };
   const stem = (h, c = D2, x = 0) => box(2, h, 2, x, 0, 0, c);
-  if (kind === 0) {            // tall, bare spruce: limbs alternate down the trunk, the upper ones short
+  if (kind === 0) {            // tall, bare spruce: four limbs, one fork
     stem(16); box(1, 6, 1, 0, 16);
-    limb('x', 1, 1, 6, 4, 1, [1, 2]); limb('x', -1, 1, 10, 3, 2); limb('z', 1, 1, 8, 3, 1, [1, 2]);
-    limb('x', -1, 1, 14, 2); limb('x', 1, 1, 16, 2); limb('z', -1, 1, 12, 2);
+    limb('x', 1, 1, 6, 4, false, [2, 2, 1]); limb('z', -1, 1, 9, 3); limb('x', -1, 1, 12, 4); limb('z', 1, 1, 15, 2);
   } else if (kind === 1) {     // medium, a jog in the trunk, a broken top
     stem(8); box(2, 5, 2, 0.5, 8, 0, D2); box(1, 2, 1, 1, 13);
-    limb('x', -1, 1, 5, 5, 1, [3, 2]); limb('x', 1, 1, 8, 3, 2); limb('z', -1, 1, 10, 2);
+    limb('x', -1, 1, 5, 4, false, [2, 2, -1]); limb('x', 1, 1, 9, 3, true); limb('z', 1, 1, 11, 2);
   } else if (kind === 2) {     // short, the trunk forks in two at once, one fork longer
     stem(5);
-    limb('x', -1, 0, 5, 4, 2, [2, 2]); limb('x', 1, 0, 5, 3, 1, [1, 2]); limb('z', 1, 1, 7, 2);
+    limb('x', -1, 1, 5, 4, true); limb('x', 1, 1, 5, 3, false, [1, 2, 1]);
   } else {                     // tallest and slimmest: a few limbs, a Y at the crown
     stem(20); box(1, 6, 1, 0, 20);
-    limb('x', 1, 1, 9, 3, 1, [1, 2]); limb('x', -1, 1, 14, 2); limb('z', 1, 1, 12, 2);
-    limb('x', 1, 0, 20, 2, 2); limb('x', -1, 0, 21, 2, 2);
+    limb('x', 1, 1, 9, 4, false, [2, 2, 1]); limb('z', -1, 1, 13, 3);
+    limb('x', 1, 1, 20, 3, true); limb('x', -1, 1, 21, 3, true);
   }
   return mergeGeometries(parts);
 }
@@ -1651,16 +1657,14 @@ export function buildVillage(world) {
       for (let x = E - 6; x < E; x++) for (let z = W0 - 6; z <= W1 + 6; z++) for (let y = 0; y <= 1; y++) v.set(x, y, z, ((x >> 1) & 1) ? C.straw : C.sack);   // the T head: 6 thick, 20 long
       for (let x = jx + 2; x < E - 6; x += 6) for (const z of [W0, W1 - 1]) v.box(x, -3, z, x + 1, -1, z + 1, C.post);
       for (const x of [E - 5, E - 3]) for (const z of [W0 - 6, W0 - 1, W1, W1 + 5]) v.box(x, -3, z, x + 1, -1, z + 1, C.post);
-      // lanterns: a slim brown post 2 x 2 and 6 high with an arm 5 long reaching over the planking (toward the camera, +z) and a lantern
-      // hanging from its tip: a lit 4 x 3 x 4 glass under a red cap. A lamp post, so it cannot be taken for a figure; a soft pool beneath
+      // lanterns: a slim brown post 2 x 2 and 5 high with a small lit 2 x 2 x 2 square on top, as bright as a hut window (kind 0); no cap,
+      // no arm. A soft pool on the planking beneath
       const lantern = (x, z) => {
-        v.box(x, 2, z, x + 1, 7, z + 1, C.timber2);                                // the post
-        v.box(x, 7, z, x + 1, 8, z + 4, C.iron);                                   // the arm
-        v.box(x - 1, 6, z + 1, x + 2, 6, z + 4, C.red);                            // the lantern's cap, 4 x 4
-        light(lm(x + 1, 4.5, z + 3, 4, 3, 4), 8);                                  // the glass: lit, dimmer than the windows
-        discs.push(lm(x + 1, 2.12, z + 3, 6, 6, 1, 0, -Math.PI / 2));             // a small soft pool on the planking
+        v.box(x, 2, z, x + 1, 6, z + 1, C.timber2);                                // the post
+        light(lm(x + 1, 7, z + 1, 2, 2, 2), 0);                                    // the lantern
+        discs.push(lm(x + 1, 2.12, z + 1, 5, 5, 1, 0, -Math.PI / 2));             // a small soft pool on the planking
       };
-      lantern(jx + 3, W0 + 1); lantern(E - 4, W0 - 5);
+      lantern(jx + 3, W0 + 1); lantern(E - 4, W0 - 3);
       // the head's front edge: three bollards (2 x 2 x 3, a rope-coloured cap) at its two corners and its middle
       for (const z of [W0 - 6, jz - 1, W1 + 5]) { v.box(E - 3, 2, z, E - 2, 4, z + 1, C.post); v.box(E - 3, 5, z, E - 2, 5, z + 1, C.sack); }
       // one clump on the far side near the shore end (barrels and pots), the rest of the planking left open. All at least 2 voxels across
@@ -2004,7 +2008,7 @@ export function buildVillage(world) {
           if (k === 0) col.copy(DARK).lerp(WARM, day);
           else if (k === 1) col.copy(GLASS).lerp(LAMP, lampOn);
           else if (k === 3) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn);
-          else if (k === 8) col.copy(GLASS).lerp(LAMP, lampOn).multiplyScalar(0.62);   // the jetty's lamps: quieter than the windows and the tree
+          else if (k === 8) col.copy(GLASS).lerp(LAMP, lampOn).multiplyScalar(0.4);   // the tree foot's pot tops: a soft warm glow, well under the tree
           else if (k === 7) col.copy(WARM).multiplyScalar(0.62 + 0.12 * lampOn).lerp(FLARE, flare * 0.6);   // the lighthouse lantern, flaring as the beam comes round
           else if (k === 5) col.copy(DARK).lerp(WARM, 0.28 + 0.2 * lampOn);             // the station's lit inside, seen through its open end: quiet
           else if (k === 6) col.copy(DARK).lerp(WARM, 0.34 + 0.2 * lampOn);             // the station's windows: dim
