@@ -330,6 +330,7 @@ window.__village = {
     const x = c.getContext('2d'); x.drawImage(canvas, 0, 0);
     return { w: c.width, h: c.height, d: x.getImageData(0, 0, c.width, c.height).data };
   },
+  depthNear: n => { camera.near = n; camera.updateProjectionMatrix(); }, // test: shift the depth buffer's quantisation (near plane), to expose surfaces that fight over the same depth
   tripState: () => village.tripState(),
   schedule: () => village.schedule(),
   holdTrain: on => village.holdTrain(on),   // test: freeze the train where it stands

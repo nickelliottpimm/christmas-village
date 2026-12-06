@@ -1095,6 +1095,9 @@ export function buildVillage(world) {
      Local coordinates are world units from the ground point under screen (WS_X, 0). */
   const WS_X = TRIP_B + 17, WS_Y = tripSy(TRIP_B), WS_PUFFS = 10;
   const wsBox = new THREE.BoxGeometry(1, 1, 1);
+  // the coast's lit boxes (panes, lanterns, bulbs) win any tie in depth against the wall or hull they sit in or against, so which surface shows can't change with the
+  // world's position or the depth buffer's rounding (on a real GPU a pane flush with its reveal flipped between yellow and wall as the view moved). Depth state only: same program.
+  const seaLampMat = new THREE.MeshBasicMaterial(); seaLampMat.polygonOffset = true; seaLampMat.polygonOffsetFactor = -2; seaLampMat.polygonOffsetUnits = -4;
   let ws = null; // the live workshop: its lights and animated parts, to be driven by update()
   let sea = null; // the live coast: its lights, the station's vent
   /* the workshop's one moving part: the reindeers' heads, an instanced mesh on the deer's compiled material (so nothing
@@ -1778,7 +1781,7 @@ export function buildVillage(world) {
     const tOff = new THREE.Matrix4().makeTranslation(tx - TREE.px, 0, tz - TREE.pz), tFair = new THREE.InstancedMesh(fairy.geometry, fairy.material, TREE.fairy.length);
     TREE.fairy.forEach((m, i) => { tFair.setMatrixAt(i, m.clone().premultiply(tOff)); tFair.setColorAt(i, DARK); });
     tFair.frustumCulled = false; g.add(tFair);
-    const lampM = new THREE.InstancedMesh(wsBox, windows.material, lights.length);
+    const lampM = new THREE.InstancedMesh(wsBox, seaLampMat, lights.length);
     lights.forEach((m, i) => { lampM.setMatrixAt(i, m); lampM.setColorAt(i, DARK); });
     lampM.frustumCulled = false; g.add(lampM);
     const poolMesh = new THREE.InstancedMesh(windows.geometry, wsPoolMat, poolL.length);
