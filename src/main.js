@@ -331,6 +331,7 @@ window.__village = {
     return { w: c.width, h: c.height, d: x.getImageData(0, 0, c.width, c.height).data };
   },
   tripState: () => village.tripState(),
+  trackProbe: () => village.trackProbe(), lineSy: (k, X) => village.lineSy(k, X), villageSy: X => village.villageSy(X), treeCheck: k => village.treeCheck(k),   // test: the track under the loco, the lines, trees near the line
   deerState: () => village.deerState(),
   workshopClock: c => village.workshopClock(c),
   pause: on => { paused = on; }, // stop the clock, so a screenshot shows exactly what set() left

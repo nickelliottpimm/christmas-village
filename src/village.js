@@ -47,10 +47,11 @@ const HALT_A = TRACK_LOW_SX, CROSSING_A = -32, BRIDGE_A = 55; // screen x of the
 const TRIP_L = 1340, TRIP_B = 670;
 // Gentle S-curves through the woods so the train is rarely seen side-on: a sine of n half-waves between two level points,
 // windowed by sin^2 so the line leaves and joins level with no kink. Steepest slope = amp * 2 pi n / length (kept near 0.3,
-// the village's own S-curve). A different shape in each stretch: the first woods (out to the workshop's level stop, 1.5 waves,
-// up first), the second woods (back to the village, 1 wave, down first, wider), and the way to the seaside (2 waves, shorter).
+// the village's own S-curve). A different shape in each stretch: the first woods (1.5 waves, ending level at X 520 so the seaside's bend can start at 541 and the workshop's stop is level),
+// and the second woods (1 wave the other way, wider). Both trips share the first woods exactly: chunks are laid before the kind is chosen. The waves
+// start after the village's own track mesh (to X 170) and end before the village copy's (from X 1170), so every drawn piece meets the line.
 const wave = (X, X0, X1, amp, n) => X <= X0 || X >= X1 ? 0 : amp * Math.sin(2 * Math.PI * n * (X - X0) / (X1 - X0)) * Math.sin(Math.PI * (X - X0) / (X1 - X0)) ** 2;
-const WOODS_1 = X => wave(X, 120, 560, 13, 1.5), WOODS_2 = X => wave(X, 780, 1220, -15, 1), WOODS_SEA = X => wave(X, 140, 520, 8.5, 2);
+const WOODS_1 = X => wave(X, 180, 520, 10, 1.5), WOODS_2 = X => wave(X, 780, 1170, -15, 1);
 const tripSy = X => X <= 120 ? trackSy(X) : X >= TRIP_L - 120 ? trackSy(X - TRIP_L)
   : TRACK_RIGHT + (TRACK_LEFT - TRACK_RIGHT) * smooth(900, 1100, X) + WOODS_1(X) + WOODS_2(X);
 // the centre line in the world, sampled every 1 unit of screen x, with arc length along it
@@ -67,7 +68,7 @@ const [SEA_OX, SEA_OZ] = Gf(SEA_XC - 36, 6).map(Math.round);                    
 const SEA_LS = 58;                                                                 // the station's length along the track
 const SEA_X1 = SXK * (SEA_OX - SEA_OZ), SEA_Y1 = -7 * CY - (SEA_OX + SEA_OZ) * K;  // screen position of the open end
 const SEA_XB = SEA_X1 - (SEA_Y1 + 22) * 4;                                         // the bend starts here (level -22, easing to slope 0.5)
-const seaSy = X => X <= SEA_XB ? TRACK_RIGHT + WOODS_SEA(X) : X < SEA_X1 ? TRACK_RIGHT + 0.5 * (X - SEA_XB) ** 2 / (2 * (SEA_X1 - SEA_XB)) : SEA_Y1 + 0.5 * (X - SEA_X1);
+const seaSy = X => X <= SEA_XB ? tripSy(X) : X < SEA_X1 ? TRACK_RIGHT + 0.5 * (X - SEA_XB) ** 2 / (2 * (SEA_X1 - SEA_XB)) : SEA_Y1 + 0.5 * (X - SEA_X1);
 // the coast, in screen units from the view's centre: a stepped shore (bands of 12, jogs of 4), a rocky point with
 // the lighthouse, the sea beyond. Used by the ground, the woods (nothing in the water) and the scene.
 const seaStep = sy => 4 * Math.round((hash(Math.floor((sy + 90) / 12), 7) - 0.5) * 3);
@@ -1003,7 +1004,10 @@ export function buildVillage(world) {
   const BARN_RX = 34, BARN_RY = 22;                                                // the barn's clearing, screen units about its middle
   const TEAM_RX = 50, TEAM_RY = 38;                                                 // the reindeer's clearing, screen units about the middle deer
   const CLEARINGS = [[225, -2, 24], [505, -60, 27], [835, 30, 25], [1110, -58, 28]]; // X, sy, radius (screen units)
-  const STANDS = [[320, 24], [920, 24]];                                            // X, height above the line; 90 x 56 ellipse
+  // is a tree's base (jx, jy) too near the real curve? The line is read across the tree's width (+-8 units of x) so a sloping track
+  // cannot clip it: nothing from 18 below the line (the tree would stand in front of the train) to 14 above it (its trunk on the sleepers)
+  const nearLine = (syOf, jx, jy) => { for (let dx = -8; dx <= 8; dx += 4) { const d = jy - syOf(jx + dx); if (d > -18 && d < 14) return true; } return false; };
+  const STANDS = [[320, 28], [920, 28]];                                            // X, height above the line; 90 x 56 ellipse
   const STAND_RX = 45, STAND_RY = 28, STAND_N = 12, SEP_X = 15, SEP_Y = 18; // ~12 dead trees; silhouettes kept apart by an ellipse of 15 x 18 units
   const standCache = [];
   function standTrees(si) { // dart throwing, in order of a hash: a candidate stays if clear of every tree already kept
@@ -1011,8 +1015,7 @@ export function buildVillage(world) {
     const [sx, up] = STANDS[si], cy = tripSy(sx) + up, out = [];
     for (let n = 0; n < 160 && out.length < STAND_N; n++) {
       const a = hash(n, si, 81) * Math.PI * 2, rad = Math.sqrt(hash(n, si, 82)), jx = sx + Math.cos(a) * rad * STAND_RX, jy = cy + Math.sin(a) * rad * STAND_RY;
-      const ty = tripSy(jx);
-      if (jy > ty - 18 && jy < ty + 6) continue;
+      if (nearLine(tripSy, jx, jy)) continue;
       if (out.some(([, ox, oy]) => ((jx - ox) / SEP_X) ** 2 + ((jy - oy) / SEP_Y) ** 2 < 1)) continue;
       out.push([Math.floor(hash(n, si, 83) * 4), jx, jy]);
     }
@@ -1028,8 +1031,9 @@ export function buildVillage(world) {
     const x0 = X0(i), x1 = x0 + CHUNK, scene = !sea && isScene(i), out = { pines: [], dead: [] };
     const stepX = 9, stepY = 8;
     for (let X = x0; X < x1; X += stepX) for (let sy = -88; sy < 80; sy += stepY) {
-      const jx = X + (hash(X, sy, 51) - 0.5) * stepX * 0.8, jy = sy + (hash(X, sy, 52) - 0.5) * stepY * 0.8, ty = syOf(jx);
-      if (jy > ty - 18 && jy < ty + 6) continue;
+      const jx = X + (hash(X, sy, 51) - 0.5) * stepX * 0.8, jy = sy + (hash(X, sy, 52) - 0.5) * stepY * 0.8;
+      const ty = syOf(jx);
+      if (nearLine(syOf, jx, jy)) continue;
       if (hash(X, sy, 54) > 0.88) continue;
       if (scene && !legacy) { // the workshop's clearing: open snow in an ellipse, a quiet foreground, dense pines round and behind
         const dx = jx - WS_X, ex = dx / 66, ey = (jy - (WS_Y + 30)) / 44;
@@ -1647,13 +1651,18 @@ export function buildVillage(world) {
       for (let x = E - 6; x < E; x++) for (let z = W0 - 6; z <= W1 + 6; z++) for (let y = 0; y <= 1; y++) v.set(x, y, z, ((x >> 1) & 1) ? C.straw : C.sack);   // the T head: 6 thick, 20 long
       for (let x = jx + 2; x < E - 6; x += 6) for (const z of [W0, W1 - 1]) v.box(x, -3, z, x + 1, -1, z + 1, C.post);
       for (const x of [E - 5, E - 3]) for (const z of [W0 - 6, W0 - 1, W1, W1 + 5]) v.box(x, -3, z, x + 1, -1, z + 1, C.post);
-      // lanterns: one at the shore end, one at the head; a soft pool on the planking round each (kept inside the deck)
+      // lanterns: a slim brown post 2 x 2 and 6 high with an arm 5 long reaching over the planking (toward the camera, +z) and a lantern
+      // hanging from its tip: a lit 4 x 3 x 4 glass under a red cap. A lamp post, so it cannot be taken for a figure; a soft pool beneath
       const lantern = (x, z) => {
-        v.box(x, 2, z, x + 1, 3, z + 1, C.post);                                  // a stubby post, 2 x 2 and 2 high, so it cannot read as a figure
-        light(lm(x + 1, 5.5, z + 1, 3, 3, 3), 8);                                 // the lamp: a plain 3 x 3 x 3 square, lit, dimmer than the windows
-        discs.push(lm(x + 1, 2.12, z + 1, 5, 5, 1, 0, -Math.PI / 2));            // a small soft pool on the planking
+        v.box(x, 2, z, x + 1, 7, z + 1, C.timber2);                                // the post
+        v.box(x, 7, z, x + 1, 8, z + 4, C.iron);                                   // the arm
+        v.box(x - 1, 6, z + 1, x + 2, 6, z + 4, C.red);                            // the lantern's cap, 4 x 4
+        light(lm(x + 1, 4.5, z + 3, 4, 3, 4), 8);                                  // the glass: lit, dimmer than the windows
+        discs.push(lm(x + 1, 2.12, z + 3, 6, 6, 1, 0, -Math.PI / 2));             // a small soft pool on the planking
       };
-      lantern(jx + 5, W1 - 3); lantern(E - 4, jz - 1);
+      lantern(jx + 3, W0 + 1); lantern(E - 4, W0 - 5);
+      // the head's front edge: three bollards (2 x 2 x 3, a rope-coloured cap) at its two corners and its middle
+      for (const z of [W0 - 6, jz - 1, W1 + 5]) { v.box(E - 3, 2, z, E - 2, 4, z + 1, C.post); v.box(E - 3, 5, z, E - 2, 5, z + 1, C.sack); }
       // one clump on the far side near the shore end (barrels and pots), the rest of the planking left open. All at least 2 voxels across
       const barrel = (x, z) => { v.box(x, 2, z, x + 2, 5, z + 2, C.timber2); v.box(x, 3, z, x + 2, 3, z + 2, C.iron); v.box(x, 6, z, x + 2, 6, z + 2, C.timber); };
       const pot = (x, z) => { v.box(x, 2, z, x + 3, 3, z + 2, C.timber2); v.box(x + 1, 4, z, x + 2, 4, z + 2, C.timber); v.box(x, 2, z, x + 3, 2, z, C.iron); };
@@ -1710,15 +1719,15 @@ export function buildVillage(world) {
       const pots = [[9, 1, 0], [6, 7, 1], [-3, 9, 0], [-9, 2, 1], [-5, -7, 0], [4, -8, 1]];
       for (const [dx, dz, brown] of pots) {
         const x = tx + dx, z = tz + dz;
-        v.box(x, 0, z, x + 1, 1, z + 1, brown ? C.deadwood : C.giftGreen);
-        v.box(x, 2, z, x + 1, 2, z + 1, brown ? C.deadwood2 : C.pine2);
+        v.box(x, 0, z, x + 1, 1, z + 1, brown ? C.timber : C.giftGreen);
+        light(lm(x + 1, 2.5, z + 1, 2, 1, 2), 8);                                     // a warm lit top, so the pots show at night
       }
       // the rope coil: a flat ring two voxels wide, one high, in the straw colour, with the snow showing through its middle
       for (let x = 0; x < 6; x++) for (let z = 0; z < 6; z++) {
         const hole = x >= 2 && x <= 3 && z >= 2 && z <= 3;
-        if (!hole && !((x === 0 || x === 5) && (z === 0 || z === 5))) v.set(tx + 3 + x, 0, tz - 6 + z, C.sack);
+        if (!hole && !((x === 0 || x === 5) && (z === 0 || z === 5))) v.set(tx + 3 + x, 0, tz - 6 + z, C.straw);
       }
-      v.box(tx + 3, 1, tz - 4, tx + 4, 1, tz - 3, C.sack);
+      v.box(tx + 3, 1, tz - 4, tx + 4, 1, tz - 3, C.straw);
       // floats
       const floats = [[8, 4, C.red], [0, 9, C.cream], [-9, -3, C.red], [1, -8, C.cream]];
       for (const [dx, dz, c] of floats) v.box(tx + dx, 0, tz + dz, tx + dx + 1, 1, tz + dz + 1, c);
@@ -1750,6 +1759,7 @@ export function buildVillage(world) {
   function buildChunk(i) {
     const g = new THREE.Group(), x0 = X0(i), x1 = x0 + CHUNK, parts = [];
     const sea = trip.kind === 'seaside';
+    g.userData.line = sea ? 'seaside' : 'workshop';   // the line this chunk's track and trees were laid against
     const s0 = sAt(x0), s1 = sea ? Math.min(sAt(x1), SEA_STOP + 12) : sAt(x1); // the seaside's line ends at the buffers
     for (let s = s0; s < s1; s += 3) parts.push(part(s + 1.5, 0, 0.2, 3.4, 0.4, 7, C.ballast));
     for (let s = Math.ceil((s0 - 2) / 4) * 4 + 2; s < s1; s += 4) parts.push(part(s, 0, 0.5, 2, 0.4, 6, C.timber));
@@ -1886,6 +1896,32 @@ export function buildVillage(world) {
         n.pines += a.pines.length; n.dead += a.dead.length; n.legacyPines += b.pines.length;
       }
       return n;
+    },
+    // test hooks for tools/track-check.js: where the loco is against the track that is drawn under it; every chunk's line; static line values
+    trackProbe() {
+      const f = trackFrame(train.a), sx = SXK * (f.x - f.z), sy = -7 * CY - (f.x + f.z) * K;
+      let drawn = null, src = 'none';
+      if (Math.abs(sx - trip.villageX) < 170) { drawn = trackSy(sx - trip.villageX); src = 'village'; }
+      else { const i = Math.floor((sx - 170) / CHUNK), g = chunks.get(i); if (g) { drawn = (g.userData.line === 'seaside' ? seaSy : tripSy)(sx); src = 'chunk ' + i + ' ' + g.userData.line; } }
+      return { sx, sy, drawn, src, line: LINE === LINES.seaside ? 'seaside' : 'workshop', chunkLines: [...chunks].map(([i, g]) => [i, g.userData.line]) };
+    },
+    lineSy: (kind, X) => (kind === 'seaside' ? seaSy : tripSy)(X),
+    villageSy: X => trackSy(X),
+    // every tree the plan puts down for a kind, tested against the real line: the nearest the line comes within the tree's width, as base heights above/below it
+    treeCheck(kind) {
+      const bad = [], stats = { pines: 0, dead: 0 }, syOf = kind === 'seaside' ? seaSy : tripSy;
+      for (let i = 0; i < NCH; i++) {
+        if (kind === 'seaside' && !(X0(i) < SEA_FAR - 10)) continue;
+        const plan = plantChunk(i, false, kind);
+        for (const [list, nm] of [[plan.pines, 'pine'], [plan.dead, 'dead']]) for (const [k, x, z] of list) {
+          stats[nm === 'pine' ? 'pines' : 'dead']++;
+          const sx = SXK * (x - z), sy = -7 * CY - (x + z) * K;
+          let worst = 1e9;
+          for (let dx = -8; dx <= 8; dx += 2) { const d = sy - syOf(sx + dx); if (d > -18 && d < 14) worst = Math.min(worst, Math.abs(d)); }
+          if (worst < 1e9) bad.push({ nm, k, sx: +sx.toFixed(1), sy: +sy.toFixed(1), line: +syOf(sx).toFixed(1) });
+        }
+      }
+      return { stats, bad };
     },
     tripState: () => ({ active: trip.active, want: trip.want, kind: trip.kind, last: trip.last, seaOpen: SEA_OPEN, seaStop: SEA_STOP, camX: trip.shownX, villageX: trip.villageX, chunks: [...chunks.keys()] }),
     // test hook: force every deer into a pose ('graze', 'up', 'lookL', 'lookR', 'walk' = mid-stride), or 'free'
