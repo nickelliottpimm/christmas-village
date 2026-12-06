@@ -1583,7 +1583,7 @@ export function buildVillage(world) {
     const spot = (rx, sy, w, d) => { const [cx, cz] = wp(rx, sy); return [cx - (w >> 1), cz - (d >> 1)]; };
     // Christmas: a 2 x 2 wreath on a door (green, a red bow), and fairy lights hung evenly under the front eave (bulbs 1 voxel, 3 apart)
     let bulbN = 0;
-    const bulb = (x, y, z) => { const i = bulbN++; light(lm(Math.floor(x) + 0.5, Math.floor(y) + 0.5, Math.floor(z) + 0.5, 1, 1, 1), 10 + 10 * (i % 5) + (i * 3) % 10); };   // 1 voxel, like the village's
+    const bulb = (x, y, z, c) => { const i = bulbN++; light(lm(Math.floor(x) + 0.5, Math.floor(y) + 0.5, Math.floor(z) + 0.5, 1, 1, 1), 10 + 10 * (c === undefined ? i % 5 : c) + (i * 3) % 10); };   // 1 voxel, like the village's
     const wreath = (h, x0, z0, off, face) => {
       const y = h.by + 2;
       for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
@@ -1642,7 +1642,13 @@ export function buildVillage(world) {
       for (let x = jx + 2; x < E - 6; x += 6) for (const z of [W0, W1 - 1]) v.box(x, -3, z, x + 1, -1, z + 1, C.post);
       for (const x of [E - 5, E - 3]) for (const z of [W0 - 6, W0 - 1, W1, W1 + 5]) v.box(x, -3, z, x + 1, -1, z + 1, C.post);
       // lanterns: one at the shore end, one at the head; a soft pool on the planking round each (kept inside the deck)
-      const lantern = (x, z) => { v.box(x, 2, z, x + 1, 9, z + 1, C.post); v.box(x - 1, 10, z - 1, x + 2, 10, z + 2, C.iron); light(lm(x + 1, 11.5, z + 1, 4, 4, 4), 1); v.box(x - 1, 13, z - 1, x + 2, 13, z + 2, C.snow); discs.push(lm(x + 1, 2.12, z + 1, 7, 7, 1, 0, -Math.PI / 2)); };
+      const lantern = (x, z) => {
+        v.box(x, 2, z, x + 1, 6, z + 1, C.post);                                  // a short post, 2 x 2
+        v.box(x - 1, 7, z - 1, x + 2, 7, z + 2, C.iron);                          // a square plate 4 x 4
+        light(lm(x + 1, 9.5, z + 1, 3, 3, 3), 8);                                 // the lamp: a plain 3 x 3 x 3 square, lit, dimmer than the windows
+        v.box(x - 1, 11, z - 1, x + 2, 11, z + 2, C.iron);                        // and a square cap 4 x 4
+        discs.push(lm(x + 1, 2.12, z + 1, 5, 5, 1, 0, -Math.PI / 2));            // a small soft pool on the planking
+      };
       lantern(jx + 5, W1 - 3); lantern(E - 4, jz - 1);
       // one clump on the far side near the shore end (barrels and pots), the rest of the planking left open. All at least 2 voxels across
       const barrel = (x, z) => { v.box(x, 2, z, x + 2, 5, z + 2, C.timber2); v.box(x, 3, z, x + 2, 3, z + 2, C.iron); v.box(x, 6, z, x + 2, 6, z + 2, C.timber); };
@@ -1694,53 +1700,56 @@ export function buildVillage(world) {
         const mx = bx + 12, mt = SEA_Y + 19;
         v.box(mx, SEA_Y + 3, bz - 1, mx + 1, mt, bz, C.post); v.box(mx - 1, mt + 1, bz - 2, mx + 2, mt + 1, bz + 1, C.snow);
         bulb(mx + 1, mt + 3, bz);
-        for (const end of ['bow', 'stern']) for (let i = 1; i <= 4; i++) {
-          const f = i / 4.4, lx = mx + 1 + (end === 'bow' ? 1 : -1) * Math.round(f * (end === 'bow' ? FL - 3 - 12 : 11)), ly = (mt + 2) - f * ((mt + 2) - (SEA_Y + (end === 'bow' ? 6 : 9)));
+        for (const end of ['bow', 'stern']) for (let i = 1; i <= 7; i++) {
+          const f = i / 7.4, lx = mx + 1 + (end === 'bow' ? 1 : -1) * Math.round(f * (end === 'bow' ? FL - 3 - 12 : 11)), ly = (mt + 2) - f * ((mt + 2) - (SEA_Y + (end === 'bow' ? 6 : 9)));
           bulb(lx, ly, bz);
         }
+        for (const k of [3, 7, 11, 15, 19]) { const hw = Math.min(hwMax, 1.5 + Math.min(k * 0.9, (FL - 1 - k) * 1.5)) | 0 || 1; bulb(bx + k, SEA_Y + 4, bz + hw - 1); }   // along the gunwale on the camera's side
       }
     }
 
     /* ---- Christmas dressing: the lobster-pot tree in open snow, and the net and the fish rack moved onto the shore ---- */
     {
-      // a cone of stacked lobster pots, 14 high: tiers of 3 x 3 x 3 pots (green and brown), floats hung as baubles, lights, a gold star
+      // a tapering cone of stacked lobster pots, 18 high with its star, 11 wide at the base. Pots are 2 x 2 x 2 on a pitch of 3, so a
+      // dark gap shows between them; four tiers of 4 x 4, 3 x 3, 2 x 2 and 1 pots, each staggered half a pitch from the one below,
+      // the corners of the wide tiers clipped so the outline is stepped and round
       const [tx, tz] = wp(3, -2);
-      const potAt = (x, y, z, c) => {
-        v.box(x, y, z, x + 3, y, z + 3, C.timber2);                          // the frame
-        v.box(x, y + 1, z, x + 3, y + 1, z + 3, c);                          // the netting
-        v.box(x, y + 2, z, x + 3, y + 2, z + 3, c === C.pine2 ? C.pine : C.trunk);   // the dome
-        v.box(x + 1, y + 1, z + 3, x + 2, y + 1, z + 3, C.iron); v.box(x + 3, y + 1, z + 1, x + 3, y + 1, z + 2, C.iron);   // the funnel's mouth on the two faces the camera sees
-      };
-      // tiers: 3 x 3 pots, then 2 x 2, then 1 (each 4 x 4 x 3), nested like stacked pots, a pole through the middle
-      v.box(tx - 1, 0, tz - 1, tx, 11, tz, C.trunk);
-      [[-6, 3, 0], [-4, 2, 3], [-2, 1, 6]].forEach(([o, cnt, y], t) => {
-        for (let a = 0; a < cnt; a++) for (let b = 0; b < cnt; b++) potAt(tx + o + 4 * a, y, tz + o + 4 * b, (a + b + t) & 1 ? C.pine2 : C.deadwood);
+      const TIERS = [4, 3, 2, 1], PITCH = 3, TH = 3;
+      const rects = TIERS.map((n, t) => {
+        const span = PITCH * n - 1, lo = -(span >> 1), out = [];
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+          if (n >= 3 && (i === 0 || i === n - 1) && (j === 0 || j === n - 1)) continue;   // clipped corners
+          out.push({ i, j, t, x: tx + lo + PITCH * i, z: tz + lo + PITCH * j, y: t * TH, n });
+        }
+        return { n, lo, span, out };
       });
-      v.box(tx - 1, 9, tz - 1, tx, 10, tz, C.pine2);            // the pole's cap
-      // floats: 2 x 2 x 2, red, gold, blue, orange, on the camera's faces (+x and +z)
-      const FLOAT = [C.red, C.gold, C.elfBlue, C.carrot];
-      [[tx + 6, 0, tz - 3], [tx + 6, 0, tz + 1], [tx - 4, 0, tz + 6], [tx + 0, 0, tz + 6], [tx + 4, 3, tz - 1], [tx - 1, 3, tz + 4], [tx + 2, 6, tz + 2]].forEach(([x, y, z], i) => v.box(x, y + 1, z, x + 1, y + 2, z + 1, FLOAT[i % 4]));
-      // fairy lights round the tiers' front rims (the +x and +z faces), 1-voxel bulbs, one every 2 voxels
-      for (const [off, y, lo, hi] of [[6, 3, -6, 5], [4, 6, -4, 3], [2, 9, -2, 1]]) {
-        for (let q = lo; q <= hi; q += 2) bulb(tx + off + 1, y + 1, tz + q + 1);
-        for (let q = lo + 2; q <= hi; q += 2) bulb(tx + q + 1, y + 1, tz + off + 1);
+      v.box(tx - 1, 0, tz - 1, tx, 13, tz, C.trunk);                                     // a pole through the middle, up to the star
+      rects.forEach(({ lo, span, n, out }, t) => {
+        if (span > 3) v.box(tx + lo + 1, t * TH, tz + lo + 1, tx + lo + span - 2, t * TH + 2, tz + lo + span - 2, C.pine);   // the dark green core the gaps show
+        for (const p of out) {
+          const brown = hash(p.i + 5 * t, p.j, 61) < 0.28, above = t + 1 < rects.length ? rects[t + 1].out : [];
+          const covered = above.some(q => q.x < p.x + 2 && q.x + 2 > p.x && q.z < p.z + 2 && q.z + 2 > p.z);
+          v.box(p.x, p.y, p.z, p.x + 1, p.y, p.z + 1, brown ? C.deadwood : C.giftGreen);                                  // the pot's lower half
+          v.box(p.x, p.y + 1, p.z, p.x + 1, p.y + 1, p.z + 1, !covered && hash(p.x, p.z, 62) < 0.42 ? C.snow : brown ? C.deadwood2 : C.pine2);   // its top, a little snow on the edges
+        }
+      });
+      // floats: 2 x 2 x 2, red and cream only, a few, hung on the camera's two faces
+      const hang = (t, face, k, c) => {
+        const o = rects[t].out.filter(p => face === 'x' ? p.i === rects[t].n - 1 : p.j === rects[t].n - 1)[k];
+        if (!o) return;
+        if (face === 'x') v.box(o.x + 2, o.y, o.z, o.x + 3, o.y + 1, o.z + 1, c); else v.box(o.x, o.y, o.z + 2, o.x + 1, o.y + 1, o.z + 3, c);
+      };
+      hang(0, 'x', 1, C.red); hang(0, 'z', 2, C.cream); hang(1, 'x', 0, C.cream); hang(1, 'z', 1, C.red); hang(2, 'x', 1, C.red);
+      // fairy lights: 1-voxel bulbs in a loose spiral up the cone (warm and a few colours), not outlining the tiers
+      const cols = [1, 4, 0, 1, 3, 1, 2, 4];
+      for (let i = 0; i < 24; i++) {
+        const f = (i + 0.5) / 24, y = 1 + f * 10.5, r = 5.4 - 4.3 * (y / 11.5) + 1.4, th = f * Math.PI * 2 * 2.3 - 0.35;
+        bulb(tx + Math.cos(th) * r, y, tz + Math.sin(th) * r, cols[i % cols.length]);
       }
-      // the star: a gold 3D cross of 2 x 2 x 2 blocks on the pole, lit
-      const sy0 = 11;
-      v.box(tx - 1, sy0, tz - 1, tx, sy0 + 1, tz, C.gold);
-      for (const [dx, dy, dz] of [[2, 0, 0], [-2, 0, 0], [0, 0, 2], [0, 0, -2], [0, 2, 0]]) v.box(tx - 1 + dx, sy0 + dy, tz - 1 + dz, tx + dx, sy0 + dy + 1, tz + dz, C.gold);
-      light(lm(tx, sy0 + 1, tz, 3, 3, 3), 3);
-      discs.push(lm(tx, 0.45, tz, 30, 30, 1, 0, -Math.PI / 2));   // a warm soft pool on the snow round its foot at night
-    }
-
-    /* ---- the lighthouse's wreath: small, green with a red bow, low on the tower on the cream band, facing the camera ---- */
-    {
-      const [lx, lz] = wp(54, 8), y0 = 5, cy = y0 + 5, Rt = 4.7;   // tower radius there
-      for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) for (let dy = -3; dy <= 2; dy++) {
-        const n = (dx + dz + 1) / Math.SQRT2, u = (dx - dz) / Math.SQRT2, w = dy + 0.5, r = Math.hypot(u, w);
-        if (n < Rt - 0.2 || n > Rt + 2 || r > 3.6 || r < 1.2) continue;
-        v.set(lx + dx, cy + dy, lz + dz, w < -1.5 && Math.abs(u) < 2.1 ? C.red : r > 2.9 && hash(dx, dy, dz) < 0.25 ? C.pine2 : C.elfGreen);   // the ring, with a red bow at its foot
-      }
+      // the star: a flat plus of five 2 x 2 x 2 blocks (centre and four points), 2 thick, all lit
+      const sy = 15;
+      for (const [dx, dy] of [[0, 0], [-2, 0], [2, 0], [0, 2], [0, -2]]) light(lm(tx + dx, sy + 1 + dy, tz, 2, 2, 2), 3);   // a flat plus, 2 thick, lit: kind 3
+      discs.push(lm(tx, 0.45, tz, 26, 26, 1, 0, -Math.PI / 2));   // a warm soft pool on the snow round its foot at night
     }
 
     const mesh = v.mesh(chunkMat);
@@ -1965,11 +1974,12 @@ export function buildVillage(world) {
           bq2.setFromAxisAngle(AY, a); bq1.setFromAxisAngle(AX, -Math.PI / 2); bq2.multiply(bq1);
           bv.set(b.x + Math.cos(a) * BEAM_L / 2, b.y, b.z - Math.sin(a) * BEAM_L / 2);
           b.mesh.setMatrixAt(0, bm.compose(bv, bq2, bs.set(BEAM_L, BEAM_W, 1)));
-          b.mesh.setColorAt(0, col.setScalar(0.5 * L));
-          flare = Math.pow(Math.max(0, Math.cos(a + Math.PI / 4)), 10) * L;   // the beam points at the camera along (1, 0, 1)
+          const cf = Math.max(0, Math.cos(a + Math.PI / 4));                    // 1 when the beam points at the camera along (1, 0, 1)
+          b.mesh.setColorAt(0, col.setScalar(0.5 * L * (1 - 0.92 * Math.pow(cf, 8))));   // foreshortened then, so it fades rather than smearing down the tower
+          flare = Math.pow(cf, 24) * L;                                         // a short glint
           bv.set(b.x, b.y, b.z);
-          b.halo.setMatrixAt(0, bm.compose(bv, FACE_CAM, bs.setScalar(12 + 10 * flare)));
-          b.halo.setColorAt(0, col.setScalar(0.1 * L + 0.5 * flare));
+          b.halo.setMatrixAt(0, bm.compose(bv, FACE_CAM, bs.setScalar(9 + 6 * flare)));
+          b.halo.setColorAt(0, col.setScalar(0.08 * L + 0.4 * flare));
           b.mesh.instanceMatrix.needsUpdate = b.halo.instanceMatrix.needsUpdate = b.mesh.instanceColor.needsUpdate = b.halo.instanceColor.needsUpdate = true;
         }
       }
@@ -1981,6 +1991,7 @@ export function buildVillage(world) {
           if (k === 0) col.copy(DARK).lerp(WARM, day);
           else if (k === 1) col.copy(GLASS).lerp(LAMP, lampOn);
           else if (k === 3) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn);
+          else if (k === 8) col.copy(GLASS).lerp(LAMP, lampOn).multiplyScalar(0.62);   // the jetty's lamps: quieter than the windows and the tree
           else if (k === 7) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn).lerp(FLARE, flare * 0.7);   // the lighthouse lantern, flaring as the beam comes round
           else if (k === 5) col.copy(DARK).lerp(WARM, 0.28 + 0.2 * lampOn);             // the station's lit inside, seen through its open end: quiet
           else if (k === 6) col.copy(DARK).lerp(WARM, 0.34 + 0.2 * lampOn);             // the station's windows: dim
