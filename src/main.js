@@ -331,6 +331,7 @@ window.__village = {
     return { w: c.width, h: c.height, d: x.getImageData(0, 0, c.width, c.height).data };
   },
   tripState: () => village.tripState(),
+  schedule: () => village.schedule(),
   holdTrain: on => village.holdTrain(on),   // test: freeze the train where it stands
   waterStats: () => village.waterStats(),
   boatState: () => village.boatState(),

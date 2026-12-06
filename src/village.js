@@ -44,6 +44,9 @@ const HALT_A = TRACK_LOW_SX, CROSSING_A = -32, BRIDGE_A = 55; // screen x of the
 // TRAVEL TEST: the line runs on to the right for a loop of TRIP_L screen units: woods, a placeholder scene with
 // a halt at TRIP_B, more woods, then the village again (at +TRIP_L), arriving from the left. Level in the woods;
 // it eases from the right-hand level (-22) to the left-hand level (-24) out of sight in the second woods.
+// THE SCHEDULE: what each pass of the train is, in order, round and round for ever. 'village' is an ordinary visit to the home village (the usual
+// train pass and halt, no journey); 'workshop' and 'seaside' take that journey. The first cycle after load starts at the top. Change it here.
+export const VISITS = ['village', 'village', 'workshop', 'village', 'village', 'seaside'];
 const TRIP_L = 1340, TRIP_B = 670;
 // Gentle S-curves through the woods so the train is rarely seen side-on: a sine of n half-waves between two level points,
 // windowed by sin^2 so the line leaves and joins level with no kink. Steepest slope = amp * 2 pi n / length (kept near 0.3,
@@ -874,8 +877,8 @@ export function buildVillage(world) {
   // follows the curve. Off screen means past screen x +-170 (beyond even a 21:9 picture).
   const MAXV = 12, ACC = 2.5, DWELL = 9, DWELL_TRIP = 25, OFFS = [0, -12, -23, -34];
   const S_LEFT = sAt(-170), S_RIGHT = sAt(170), entry = dir => (dir > 0 ? S_LEFT - 10 : S_RIGHT + 10);
-  let firstRun = true; // the first train after load runs rightward, so the first departure travels
-  const train = { state: 'gap', timer: 4, dir: 1, a: S_LEFT, v: 0, stops: [], dwell: [], turn: [], inside: false };
+  let visitIdx = 0; const visitLog = []; let visitTotal = 0; // where the schedule (VISITS) has got to; the last 64 visits taken, for the tests
+  const train = { state: 'gap', timer: 4, dir: 1, a: S_LEFT, v: 0, stops: [], dwell: [], turn: [], inside: false, visit: 'village' };
   // a trip: from the village halt, stop at the placeholder halt, then at the village halt again one loop on
   // dwell: the workshop 30 s; the village halt 25 s after a journey (and 25 s before one, below)
   const TRIP_STOPS = [sAt(TRIP_B) + 17, sAt(TRIP_L + HALT_A) + 17], TRIP_DWELL = [30, DWELL_TRIP], TRIP_DS = sAt(TRIP_L + HALT_A) - sAt(HALT_A);
@@ -906,13 +909,19 @@ export function buildVillage(world) {
     const T = train;
     if (T.state === 'gap') {
       T.timer -= dt;
-      if (T.timer <= 0) { T.dir = firstRun || trip.want || Math.random() < 0.7 ? 1 : -1; firstRun = false; T.a = entry(T.dir); T.v = MAXV; T.state = 'in'; }
+      if (T.timer <= 0) { // the next pass: a key's trip (the schedule then carries on where it was), else the next of VISITS
+        if (trip.want) T.visit = trip.wantKind || (trip.last === 'workshop' ? 'seaside' : 'workshop');
+        else { T.visit = VISITS[visitIdx]; visitIdx = (visitIdx + 1) % VISITS.length; }
+        visitTotal++; visitLog.push(T.visit); if (visitLog.length > 64) visitLog.shift();
+        T.dir = T.visit !== 'village' ? 1 : Math.random() < 0.5 ? 1 : -1;   // a journey leaves to the right; a village visit comes from either side
+        T.a = entry(T.dir); T.v = MAXV; T.state = 'in';
+      }
     } else if (T.state === 'in') {
       const stopA = T.stops.length ? T.stops[0] : HALT_S + T.dir * 17, dist = (stopA - T.a) * T.dir; // centred on the platform
       T.v = Math.max(0.6, Math.min(MAXV, T.v + ACC * dt, Math.sqrt(2 * ACC * Math.max(0, dist)))); // speeds up, then brakes
       T.a += T.dir * Math.min(T.v * dt, Math.max(0, dist));
       if (dist <= 0.01) {
-        T.state = 'dwell'; T.timer = T.stops.length && T.dwell.length ? T.dwell[0] : T.dir > 0 ? DWELL_TRIP : DWELL; T.v = 0; // a rightward train will take the journey: 25 s first
+        T.state = 'dwell'; T.timer = T.stops.length && T.dwell.length ? T.dwell[0] : T.visit !== 'village' ? DWELL_TRIP : DWELL; T.v = 0; // a train that will take a journey waits 25 s first
         // the terminus: the train is completely hidden now, so turn it round, engine leading the way out. The new
         // span (loco front to last car) is exactly the old one, so nothing is left outside the station
         if (T.turn[0]) { const d = T.dir; T.dir = -d; T.a -= d * SEA_TURN; }
@@ -923,7 +932,7 @@ export function buildVillage(world) {
         if (T.stops.length) { T.stops.shift(); T.dwell.shift(); T.turn.shift(); }
         if (T.stops.length) T.state = 'in';                       // on to the next stop of the trip
         else if (trip.active) { endTrip(); T.state = 'out'; }    // back at the village: shift everything home
-        else if (T.dir > 0) { startTrip(); T.state = 'in'; }       // every rightward departure takes the journey
+        else if (T.dir > 0 && (T.visit !== 'village' || trip.want)) { startTrip(); T.state = 'in'; }   // a journey visit (or a key's trip asked for meanwhile) leaves for it
         else T.state = 'out';
       }
     } else {
@@ -938,7 +947,7 @@ export function buildVillage(world) {
   /* ---------- the trip: camera glide, scene chunks loaded near the screen, the village swapped out of sight ---------- */
   const OFFX = X => SXK * X; // world shift for X screen units along the line: (+OFFX, 0, -OFFX)
   function startTrip() {
-    const kind = trip.wantKind || (trip.last === 'workshop' ? 'seaside' : 'workshop');
+    const kind = trip.wantKind || (train.visit !== 'village' ? train.visit : trip.last === 'workshop' ? 'seaside' : 'workshop');
     trip.wantKind = null; trip.want = false; trip.active = true; trip.kind = trip.last = kind;
     LINE = LINES[kind]; showSeaGround(kind === 'seaside');
     if (kind === 'seaside') { train.stops = [SEA_STOP, HALT_S - 17]; train.dwell = [SEA_DWELL, DWELL]; train.turn = [true, false]; }
@@ -1990,7 +1999,8 @@ export function buildVillage(world) {
       }
       return { stats, bad };
     },
-    tripState: () => ({ active: trip.active, want: trip.want, kind: trip.kind, last: trip.last, seaOpen: SEA_OPEN, seaStop: SEA_STOP, camX: trip.shownX, villageX: trip.villageX, chunks: [...chunks.keys()] }),
+    schedule: () => VISITS.slice(),
+    tripState: () => ({ visits: visitLog.slice(), visitTotal, visitIdx, active: trip.active, want: trip.want, kind: trip.kind, last: trip.last, seaOpen: SEA_OPEN, seaStop: SEA_STOP, camX: trip.shownX, villageX: trip.villageX, chunks: [...chunks.keys()] }),
     // test hook: force every deer into a pose ('graze', 'up', 'lookL', 'lookR', 'walk' = mid-stride), or 'free'
     setDeer(pose) {
       for (const d of herd) {
