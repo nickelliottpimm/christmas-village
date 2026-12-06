@@ -14,6 +14,7 @@ const DEBUG = q.get('debug') === '1'; // ?debug=1: frame rate, draw calls, memor
 /* ---------- renderer: low-res, integer-scaled ---------- */
 const canvas = document.getElementById('view');
 const guide = document.getElementById('guide');
+const scan = document.getElementById('scan');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: false });
 renderer.setPixelRatio(1);
 renderer.shadowMap.enabled = true;
@@ -271,6 +272,10 @@ const actions = {
   snow: () => { snowing = !snowing; snowTimer = 90; },
   bw: () => { canvas.classList.toggle('bw'); },
   safe: () => { guide.hidden = !guide.hidden; },
+  scan: () => { // the CRT overlay (scanlines, vignette, a faint warm tint): a page layer, off by default, the choice kept for the visit where storage allows
+    scan.hidden = !scan.hidden;
+    try { sessionStorage.setItem('scan', scan.hidden ? '0' : '1'); } catch (e) { /* storage blocked (a sandboxed frame): the choice just isn't kept */ }
+  },
   trip: () => { village.requestTrip(); }, // the next train out to the right takes a journey (workshop and seaside alternate)
   sea: () => { village.requestTrip('seaside'); }, // the next train out to the right goes to the seaside
   crt: () => { // live: no reload, the time of day carries on; the address keeps it for the next reload
@@ -286,13 +291,18 @@ const actions = {
     else el.requestFullscreen?.().catch(() => {});
   },
 };
-const keymap = { t: 'fast', n: 'jump', s: 'snow', b: 'bw', o: 'safe', f: 'full', c: 'crt', j: 'trip', w: 'sea' };
+const keymap = { t: 'fast', n: 'jump', s: 'snow', b: 'bw', o: 'safe', v: 'scan', f: 'full', c: 'crt', j: 'trip', w: 'sea' };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const a = keymap[e.key.toLowerCase()];
   if (a) { actions[a](); wake(); }
 });
 document.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => actions[b.dataset.act]()));
+
+// the overlay's scanlines are 3 device pixels apart whatever the page zoom or screen density
+const scanDp = () => scan.style.setProperty('--dp', (1 / (devicePixelRatio || 1)) + 'px');
+scanDp(); addEventListener('resize', scanDp);
+try { if (sessionStorage.getItem('scan') === '1') scan.hidden = false; } catch (e) { /* no storage: stays off */ }
 
 // buttons and cursor show on any input and hide after 3 s without it, in every mode (CRT, fullscreen, debug).
 // Going idle also drops focus from a clicked button, which would otherwise keep the bar showing.
