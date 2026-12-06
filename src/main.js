@@ -60,11 +60,12 @@ function resize() {
 // +-3 px across and +-2 px up and down, on two slow incommensurate cycles (7 and 9 minutes): one 1-px move every
 // ~20-40 s on average. ?drift=0 (or the test hook) holds it still.
 const DRIFT_X = 3, DRIFT_Y = 2, DRIFT_TX = 420, DRIFT_TY = 540;
-let upp = 0.5, driftX = 0, driftY = 0, driftOn = q.get('drift') !== '0';
+let villageReady = false, upp = 0.5, driftX = 0, driftY = 0, driftOn = q.get('drift') !== '0';
 function setFrustum() {
   camera.left = (-W / 2 + driftX) * upp; camera.right = (W / 2 + driftX) * upp;
   camera.top = (H / 2 + driftY) * upp; camera.bottom = (-H / 2 + driftY) * upp;
   camera.updateProjectionMatrix();
+  if (villageReady) village.setViewHalf((camera.right - camera.left) / 2);
 }
 function drift(seconds) {
   const x = driftOn ? Math.round(DRIFT_X * Math.sin(2 * Math.PI * seconds / DRIFT_TX)) : 0;
@@ -78,6 +79,7 @@ resize();
 const world = new THREE.Group();
 scene.add(world);
 const village = buildVillage(world);
+villageReady = true; village.setViewHalf(((camera.right - camera.left) / 2));
 
 /* ---------- lights ---------- */
 const hemi = new THREE.HemisphereLight(0xffffff, 0x334466, 1);
@@ -346,7 +348,7 @@ window.__village = {
   holdTrain: on => village.holdTrain(on),   // test: freeze the train where it stands
   waterStats: () => village.waterStats(),
   boatState: () => village.boatState(),
-  trackProbe: () => village.trackProbe(), lineSy: (k, X) => village.lineSy(k, X), villageSy: X => village.villageSy(X), treeCheck: k => village.treeCheck(k),   // test: the track under the loco, the lines, trees near the line
+  trackProbe: () => village.trackProbe(), trackAudit: () => village.trackAudit(), lineSy: (k, X) => village.lineSy(k, X), villageSy: X => village.villageSy(X), treeCheck: k => village.treeCheck(k),   // test: the track under the loco, the lines, trees near the line
   deerState: () => village.deerState(),
   workshopClock: c => village.workshopClock(c),
   pause: on => { paused = on; }, // stop the clock, so a screenshot shows exactly what set() left

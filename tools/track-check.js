@@ -58,6 +58,54 @@ const path = require('path');
     console.log(`${kind} trees: ${tc.stats.pines} pines, ${tc.stats.dead} dead; ${tc.bad.length} within the band of the line (base 18 below to 14 above, across the tree's width)${tc.bad.length ? ': ' + JSON.stringify(tc.bad.slice(0, 5)) : ''}`);
     if (tc.bad.length) fail++;
   }
+  // The drawn track against the followed line, at several window shapes and over several trips in a row (round 3). Every ballast box in every
+  // drawn mesh (the village's, and each chunk's) is read from the geometry and compared with the line the train follows. Counted per frame:
+  //   away  - boxes more than 0.8 units from the followed line (chunks of the other kind, a chunk built against the wrong line, the village's track where it shouldn't be)
+  //   twice - four or more boxes at the same place from different meshes (a stretch built twice; one shared box at a chunk joint is allowed)
+  //   gaps  - places along the line, inside the view and the line's extent, with no box within 4 units (track missing at the edge of a wide view)
+  // Must be 0 in every frame, at every size, for both kinds. Sizes are [label, width, height, crt].
+  const SIZES = [['4:3 960x720', 960, 720, 0], ['16:9 1920x1080', 1920, 1080, 0], ['very wide 2560x1080', 2560, 1080, 0], ['tall and narrow 480x854', 480, 854, 0], ['small 320x240', 320, 240, 0],
+    ['CRT 1280x720', 1280, 720, 1], ['CRT 1920x1080', 1920, 1080, 1], ['preview-like 1024x640', 1024, 640, 0]];
+  const trips = (process.env.TRIPS || 'workshop,seaside,seaside,workshop,workshop,seaside').split(',');
+  for (const [label, w, h, crt] of SIZES) {
+    await p.setViewportSize({ width: w, height: h });
+    const isCrt = await p.evaluate(() => { const c = document.getElementById('view').getBoundingClientRect(); return Math.abs(c.width / c.height - 16 / 9) < 0.02; });
+    if (!!crt !== isCrt) { await p.keyboard.press('c'); }
+    await p.waitForTimeout(150);
+    const res = { frames: 0, away: 0, twice: 0, gaps: 0, worst: 0, worstAt: '', trips: 0, gapAt: '' };
+    for (const kind of trips) {
+      const r = await p.evaluate(async kind => {
+        const v = window.__village; v.trip(kind); v.drift(false);
+        const out = { frames: 0, away: 0, twice: 0, gaps: 0, worst: 0, worstAt: '', gapAt: '' }; let sawActive = false;
+        const hw = document.getElementById('view').width / 4 + 6; // half the view in world units (render px / 2 per unit, halved) plus a margin
+        for (let t = 0, f = 0; t < 600; t += 1 / 30, f++) {
+          v.soak(1 / 30, 0);
+          const ts = v.tripState(), pr = v.trainState();
+          if (ts.active) sawActive = true;
+          if (f % 3 === 0 && (ts.active || sawActive)) {
+            const a = v.trackAudit(), k = ts.active ? kind : null; out.frames++;
+            a.segs = a.segs.filter(g => Math.abs(g[0] - ts.camX) < hw + 20); // what can be on screen
+            const ref = (sx) => k ? v.lineSy(k, sx) : v.villageSy(sx - a.villageX);
+            let away = 0, twice = 0;
+            for (const [sx, sy, src] of a.segs) { const d = Math.abs(sy - ref(sx)); if (d > 0.8) { away++; if (d > out.worst) { out.worst = d; out.worstAt = `${src} at X=${sx.toFixed(0)} (view ${ts.camX.toFixed(0)})`; } } }
+            const so = a.segs.slice().sort((p1, q1) => p1[0] - q1[0]);   // the same place drawn by two meshes (4 or more boxes within 0.15 of another, from a different source: a copy; the chunks' end boxes overlap their neighbour's by design)
+            for (let i = 0; i < so.length; i++) for (let j = i + 1; j < so.length && so[j][0] - so[i][0] < 0.15; j++) if (so[i][2] !== so[j][2] && Math.abs(so[i][1] - so[j][1]) < 0.15) twice++;
+            // coverage: the line's extent is 0..TRIP_L+ for the workshop (wraps to the village), to the buffers for the seaside
+            let gaps = 0; const xs = a.segs.map(s => s[0]).sort((p1, q1) => p1 - q1);
+            const lo = Math.max(ts.camX - hw, -60), hi = Math.min(ts.camX + hw, k === 'seaside' ? 640 : 1400);
+            for (let X = lo; X <= hi; X += 3) { let best = 1e9; for (const x of xs) { const dd = Math.abs(x - X); if (dd < best) best = dd; if (x > X + 4) break; } if (best > 4) { gaps++; if (!out.gapAt) out.gapAt = `X=${X.toFixed(0)} (view ${ts.camX.toFixed(0)}, ${k || 'home'}, village at ${a.villageX})`; } }
+            out.away += away > 0 ? 1 : 0; out.twice += twice >= 4 ? 1 : 0; out.gaps += gaps > 0 ? 1 : 0;
+          }
+          if (sawActive && !ts.active && pr.state === 'gap') break;
+        }
+        return out;
+      }, kind);
+      res.frames += r.frames; res.away += r.away; res.twice += r.twice; res.gaps += r.gaps; res.trips++; if (r.gapAt && !res.gapAt) res.gapAt = r.gapAt; if (r.worst > res.worst) { res.worst = r.worst; res.worstAt = r.worstAt; }
+    }
+    const bad = res.away + res.twice + res.gaps;
+    console.log(`${label.padEnd(24)} ${res.trips} trips (${trips.join(', ')}), ${res.frames} audited frames: frames with track away from the line ${res.away}, built twice ${res.twice}, gaps in the view ${res.gaps}${res.gapAt ? ' (first at ' + res.gapAt + ')' : ''}${res.worstAt ? ' (worst ' + res.worst.toFixed(1) + ' at ' + res.worstAt + ')' : ''}`);
+    if (bad) fail++;
+  }
   console.log('errors:', JSON.stringify(errs));
   console.log(fail ? `RESULT: ${fail} check(s) FAILED` : 'RESULT: all checks pass');
   await b.close();

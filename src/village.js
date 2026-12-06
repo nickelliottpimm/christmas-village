@@ -707,8 +707,11 @@ export function buildVillage(world) {
     for (let s = s0; s < s1; s += step) out.push(part(s + step / 2, c, y, step + 0.4, h, d, color));
     return out;
   };
+  // The village's own bed and sleepers run 340 units left of the centre, well past any screen at home. When the village stands again at the end of the workshop's loop
+  // that left end lies over the chunks' track (a different line there): so it is drawn apart, and only while the village stands at home. (Round 3: the extra track in wide views.)
+  const LEFT_S = sAt(-170), RIGHT_S = sAt(170), BED = strip(0, sAt(340), 0, 0.2, 0.4, 7, C.ballast), LEFT_N = BED.filter((_, i) => 3 * i + 1.5 < LEFT_S).length, RIGHT_N = BED.filter((_, i) => 3 * i + 1.5 < RIGHT_S).length;
   const trackParts = [
-    ...strip(0, sAt(340), 0, 0.2, 0.4, 7, C.ballast),                            // bed, edge to edge and beyond (the trip's part is built in chunks)
+    ...BED.slice(LEFT_N, RIGHT_N),                                                     // bed, edge to edge and beyond (the trip's part is built in chunks); its left end is a mesh of its own (see leftBed)
     // bridge over the stream: stone abutments down to the ice, two deep iron girders, uprights on the near one
     part(BRIDGE_S - 7.5, 0, -1.4, 4, 3.2, 11, C.stone2), part(BRIDGE_S + 7.5, 0, -1.4, 4, 3.2, 11, C.stone2),
     part(BRIDGE_S - 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone), part(BRIDGE_S + 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone),
@@ -730,15 +733,30 @@ export function buildVillage(world) {
   const trackMesh = new THREE.Mesh(mergeGeometries(trackParts), new THREE.MeshLambertMaterial({ vertexColors: true }));
   trackMesh.receiveShadow = true; trackMesh.castShadow = true;
   village.add(trackMesh);
+  // The ends of the bed and sleepers: the left end shows only while the village stands at home (at the loop's end it would lie over the chunks); the right end only while
+  // the first chunks aren't there to draw that stretch themselves. Called wherever the village's visibility or the chunks change.
+  function bedEnds() {
+    const h = trip.villageShown, home = trip.villageX === 0, r = h && !(home && chunks.has(0) && chunks.has(1));
+    leftBed.visible = sleepersLeft.visible = h && home; rightBed.visible = sleepersRight.visible = r;
+  }
+  const leftBed = new THREE.Mesh(mergeGeometries(BED.slice(0, LEFT_N)), trackMesh.material);
+  leftBed.receiveShadow = true; leftBed.castShadow = true; leftBed.userData.bedEnd = true; village.add(leftBed);
+  const rightBed = new THREE.Mesh(mergeGeometries(BED.slice(RIGHT_N)), trackMesh.material);
+  rightBed.receiveShadow = true; rightBed.castShadow = true; rightBed.userData.bedEnd = true; village.add(rightBed);
   { const f = trackFrame(HALT_S + 20, 7.2); lamp(Math.round(f.x), Math.round(f.z), false); } // platform lamp, by the shelter
   const sleeperM = [];
+  const sleeperLeft = [], sleeperRight = [];
   for (let s = 2; s < sAt(340); s += 4) if (Math.abs(s - CROSS_S) > 4) {
     const f = trackFrame(s);
-    sleeperM.push(new THREE.Matrix4().compose(V.set(f.x, 0.5, f.z), Q.setFromAxisAngle(UP, f.angle), S.set(1, 1, 1)));
+    (s < LEFT_S ? sleeperLeft : s >= RIGHT_S ? sleeperRight : sleeperM).push(new THREE.Matrix4().compose(V.set(f.x, 0.5, f.z), Q.setFromAxisAngle(UP, f.angle), S.set(1, 1, 1)));
   }
   const sleepers = instanced(colorBox(2, 0.4, 6, 0xffffff, new THREE.Matrix4()), new THREE.MeshLambertMaterial({ color: C.timber }), sleeperM);
   sleepers.instanceColor = null; sleepers.receiveShadow = true;
   village.add(sleepers);
+  const sleepersLeft = instanced(colorBox(2, 0.4, 6, 0xffffff, new THREE.Matrix4()), sleepers.material, sleeperLeft);
+  sleepersLeft.instanceColor = null; sleepersLeft.receiveShadow = true; sleepersLeft.userData.bedEnd = true; village.add(sleepersLeft);
+  const sleepersRight = instanced(colorBox(2, 0.4, 6, 0xffffff, new THREE.Matrix4()), sleepers.material, sleeperRight);
+  sleepersRight.instanceColor = null; sleepersRight.receiveShadow = true; sleepersRight.userData.bedEnd = true; village.add(sleepersRight);
 
   /* ---------- forest meshes ---------- */
   const treeShapeMat = pineSnowMaterial();
@@ -959,7 +977,7 @@ export function buildVillage(world) {
     setVillage(0); pan(true); placeTrain();
     for (const i of [...chunks.keys()]) dropChunk(i);
   }
-  function setVillage(X) { if (trip.villageX !== X) { trip.villageX = X; village.position.set(OFFX(X), 0, -OFFX(X)); } }
+  function setVillage(X) { if (trip.villageX !== X) { trip.villageX = X; village.position.set(OFFX(X), 0, -OFFX(X)); bedEnds(); } }
   // slide the root so the view follows; in whole render pixels (0.5 screen units at zoom 2), so nothing shimmers
   function pan(force) {
     const X = Math.round(trip.camX * 2) / 2;
@@ -1839,7 +1857,11 @@ export function buildVillage(world) {
     travel.remove(g);
     chunks.delete(i);
   }
+  // how far the view's centre may be from the village before the village is off screen: its own reach (330 with the usual 4:3 view) or, in a wider window, 200 plus half the view
+  let viewHalf = 80;
+  const villageReach = () => Math.max(330, 200 + viewHalf);
   function runTrip(dt) {
+    bedEnds();
     if (trip.active) { // the view follows the loco, from the village to its copy one loop on
       let target = Math.min(TRIP_L, Math.max(0, trackFrame(train.a).X));
       // the seaside: the view settles on the coast before the train reaches the station (eased, from 70 to 20 units
@@ -1851,8 +1873,8 @@ export function buildVillage(world) {
     const moved = pan(false);
     // hide the village while it's off screen; its lights stay (the light count is part of every shader, and
     // changing it mid-glide would recompile them all)
-    const show = Math.abs(trip.shownX - trip.villageX) < 330;
-    if (show !== trip.villageShown) { trip.villageShown = show; for (const o of village.children) if (!o.isLight) o.visible = show; }
+    const show = Math.abs(trip.shownX - trip.villageX) < villageReach();
+    if (show !== trip.villageShown) { trip.villageShown = show; for (const o of village.children) if (!o.isLight && !o.userData.bedEnd) o.visible = show; bedEnds(); }
     // load chunks near the screen (one per frame, so nothing hitches), drop far ones
     let built = false;
     for (let i = 0; i < NCH; i++) {
@@ -1961,8 +1983,8 @@ export function buildVillage(world) {
       if (kind) { trip.kind = kind; LINE = LINES[kind]; showSeaGround(kind === 'seaside'); for (const i of [...chunks.keys()]) dropChunk(i); }
       trip.camX = X; pan(true);
       setVillage(X > TRIP_L / 2 ? TRIP_L : 0);
-      const show = Math.abs(trip.shownX - trip.villageX) < 330;
-      trip.villageShown = show; for (const o of village.children) if (!o.isLight) o.visible = show;
+      const show = Math.abs(trip.shownX - trip.villageX) < villageReach();
+      trip.villageShown = show; for (const o of village.children) if (!o.isLight && !o.userData.bedEnd) o.visible = show; bedEnds();
       for (let i = 0; i < NCH; i++) {
         const d = Math.abs(X0(i) + CHUNK / 2 - trip.shownX), has = chunks.has(i);
         if (!has && d < 290 && chunkWanted(i)) buildChunk(i); else if (has && d > 360) dropChunk(i);
@@ -1983,6 +2005,27 @@ export function buildVillage(world) {
       if (Math.abs(sx - trip.villageX) < 170) { drawn = trackSy(sx - trip.villageX); src = 'village'; }
       else { const i = Math.floor((sx - 170) / CHUNK), g = chunks.get(i); if (g) { drawn = (g.userData.line === 'seaside' ? seaSy : tripSy)(sx); src = 'chunk ' + i + ' ' + g.userData.line; } }
       return { sx, sy, drawn, src, line: LINE === LINES.seaside ? 'seaside' : 'workshop', chunkLines: [...chunks].map(([i, g]) => [i, g.userData.line]) };
+    },
+    // the track that is really drawn: every ballast box in the village's mesh and in every chunk's mesh, read from the geometry (24 vertices a box, 0.4 high on the ground),
+    // as (screen x, screen y, source). tools/track-check.js tests these against the followed line.
+    trackAudit() {
+      const ball = new THREE.Color(C.ballast), segs = []; let stride = 0;
+      const scan = (mesh, ox, oz, src, line) => {
+        const P = mesh.geometry.attributes.position, Cc = mesh.geometry.attributes.color;
+        if (!Cc) return;
+        if (P.count % 24) stride++;
+        for (let b = 0; b + 24 <= P.count; b += 24) {
+          if (Math.abs(Cc.getX(b) - ball.r) > 1e-4 || Math.abs(Cc.getY(b) - ball.g) > 1e-4 || Math.abs(Cc.getZ(b) - ball.b) > 1e-4) continue;
+          let x = 0, z = 0, y0 = 1e9, y1 = -1e9;
+          for (let k = 0; k < 24; k++) { x += P.getX(b + k); z += P.getZ(b + k); const y = P.getY(b + k); if (y < y0) y0 = y; if (y > y1) y1 = y; }
+          if (y0 > 0.01 || Math.abs(y1 - 0.4) > 0.01) continue;   // the bed: 0.4 high, on the ground
+          x = x / 24 + ox; z = z / 24 + oz;
+          segs.push([SXK * (x - z), -7 * CY - (x + z) * K, src, line]);
+        }
+      };
+      for (const o of [trackMesh, leftBed, rightBed]) if (o.visible) scan(o, village.position.x, village.position.z, 'village', 'village');   // what is drawn: hidden meshes don't count
+      for (const [i, g] of chunks) for (const o of g.children) if (o.isMesh && !o.isInstancedMesh && o.geometry.attributes.color && o.material === chunkMat) scan(o, 0, 0, 'chunk ' + i, g.userData.line);
+      return { segs, stride, kind: trip.kind, active: trip.active, villageX: trip.villageX, shownX: trip.shownX };
     },
     lineSy: (kind, X) => (kind === 'seaside' ? seaSy : tripSy)(X),
     villageSy: X => trackSy(X),
@@ -2015,6 +2058,7 @@ export function buildVillage(world) {
     deerState: () => herd.map(d => d.state),
     // test hook: set the workshop's clock (seconds); the elves' loop and the reindeers' heads follow it. Returns the clock, or null with no workshop
     workshopClock(c) { if (!ws) return null; if (c !== undefined) { ws.clock = c; ws.headK.fill(-1); runWorkshop(0); } return ws.clock; },
+    setViewHalf(h) { viewHalf = h; },                      // main: half the width of what the window shows, in screen units (wide windows keep the village drawn longer)
     calm(on) { smoke.visible = !on; still = on; },
     boatState: () => sea ? sea.boats.map(b => ({ y: b.grp.position.y - b.p[1], roll: b.grp.rotation.x })) : null,   // test hook: each boat's rise (voxels) and roll (radians)
     holdTrain(on) { trainHold = on; },
