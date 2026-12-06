@@ -709,9 +709,9 @@ export function buildVillage(world) {
   };
   // The village's own bed and sleepers run 340 units left of the centre, well past any screen at home. When the village stands again at the end of the workshop's loop
   // that left end lies over the chunks' track (a different line there): so it is drawn apart, and only while the village stands at home. (Round 3: the extra track in wide views.)
-  const LEFT_S = sAt(-170), RIGHT_S = sAt(170), BED = strip(0, sAt(340), 0, 0.2, 0.4, 7, C.ballast), LEFT_N = BED.filter((_, i) => 3 * i + 1.5 < LEFT_S).length, RIGHT_N = BED.filter((_, i) => 3 * i + 1.5 < RIGHT_S).length;
+  const LEFT_S = sAt(-170), BED = strip(0, sAt(340), 0, 0.2, 0.4, 7, C.ballast), LEFT_N = BED.filter((_, i) => 3 * i + 1.5 < LEFT_S).length;
   const trackParts = [
-    ...BED.slice(LEFT_N, RIGHT_N),                                                     // bed, edge to edge and beyond (the trip's part is built in chunks); its left end is a mesh of its own (see leftBed)
+    ...BED.slice(LEFT_N),                                                     // bed, edge to edge and beyond (the trip's part is built in chunks); its left end is a mesh of its own (see leftBed)
     // bridge over the stream: stone abutments down to the ice, two deep iron girders, uprights on the near one
     part(BRIDGE_S - 7.5, 0, -1.4, 4, 3.2, 11, C.stone2), part(BRIDGE_S + 7.5, 0, -1.4, 4, 3.2, 11, C.stone2),
     part(BRIDGE_S - 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone), part(BRIDGE_S + 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone),
@@ -733,30 +733,22 @@ export function buildVillage(world) {
   const trackMesh = new THREE.Mesh(mergeGeometries(trackParts), new THREE.MeshLambertMaterial({ vertexColors: true }));
   trackMesh.receiveShadow = true; trackMesh.castShadow = true;
   village.add(trackMesh);
-  // The ends of the bed and sleepers: the left end shows only while the village stands at home (at the loop's end it would lie over the chunks); the right end only while
-  // the first chunks aren't there to draw that stretch themselves. Called wherever the village's visibility or the chunks change.
-  function bedEnds() {
-    const h = trip.villageShown, home = trip.villageX === 0, r = h && !(home && chunks.has(0) && chunks.has(1));
-    leftBed.visible = sleepersLeft.visible = h && home; rightBed.visible = sleepersRight.visible = r;
-  }
-  const leftBed = new THREE.Mesh(mergeGeometries(BED.slice(0, LEFT_N)), trackMesh.material);
-  leftBed.receiveShadow = true; leftBed.castShadow = true; leftBed.userData.bedEnd = true; village.add(leftBed);
-  const rightBed = new THREE.Mesh(mergeGeometries(BED.slice(RIGHT_N)), trackMesh.material);
-  rightBed.receiveShadow = true; rightBed.castShadow = true; rightBed.userData.bedEnd = true; village.add(rightBed);
-  { const f = trackFrame(HALT_S + 20, 7.2); lamp(Math.round(f.x), Math.round(f.z), false); } // platform lamp, by the shelter
-  const sleeperM = [];
-  const sleeperLeft = [], sleeperRight = [];
+  // The left end of the bed and sleepers (one mesh, built below) shows only while the village stands at home; at the loop's end it would lie over the chunks' track.
+  // Called wherever the village's visibility changes.
+  function bedEnds() { leftBed.visible = trip.villageShown && trip.villageX === 0; }
+  const leftParts = BED.slice(0, LEFT_N);   // and, below, the sleepers that stand on it, as boxes of the same colour
+  const sleeperM = [], leftSleepers = [];
+
   for (let s = 2; s < sAt(340); s += 4) if (Math.abs(s - CROSS_S) > 4) {
     const f = trackFrame(s);
-    (s < LEFT_S ? sleeperLeft : s >= RIGHT_S ? sleeperRight : sleeperM).push(new THREE.Matrix4().compose(V.set(f.x, 0.5, f.z), Q.setFromAxisAngle(UP, f.angle), S.set(1, 1, 1)));
+    (s < LEFT_S ? leftSleepers : sleeperM).push(new THREE.Matrix4().compose(V.set(f.x, 0.5, f.z), Q.setFromAxisAngle(UP, f.angle), S.set(1, 1, 1)));
   }
   const sleepers = instanced(colorBox(2, 0.4, 6, 0xffffff, new THREE.Matrix4()), new THREE.MeshLambertMaterial({ color: C.timber }), sleeperM);
   sleepers.instanceColor = null; sleepers.receiveShadow = true;
   village.add(sleepers);
-  const sleepersLeft = instanced(colorBox(2, 0.4, 6, 0xffffff, new THREE.Matrix4()), sleepers.material, sleeperLeft);
-  sleepersLeft.instanceColor = null; sleepersLeft.receiveShadow = true; sleepersLeft.userData.bedEnd = true; village.add(sleepersLeft);
-  const sleepersRight = instanced(colorBox(2, 0.4, 6, 0xffffff, new THREE.Matrix4()), sleepers.material, sleeperRight);
-  sleepersRight.instanceColor = null; sleepersRight.receiveShadow = true; sleepersRight.userData.bedEnd = true; village.add(sleepersRight);
+  for (const m of leftSleepers) leftParts.push(colorBox(2, 0.4, 6, C.timber, m));
+  const leftBed = new THREE.Mesh(mergeGeometries(leftParts), trackMesh.material);
+  leftBed.receiveShadow = true; leftBed.castShadow = true; leftBed.userData.bedEnd = true; village.add(leftBed);
 
   /* ---------- forest meshes ---------- */
   const treeShapeMat = pineSnowMaterial();
@@ -2028,7 +2020,7 @@ export function buildVillage(world) {
           segs.push([SXK * (x - z), -7 * CY - (x + z) * K, src, line]);
         }
       };
-      for (const o of [trackMesh, leftBed, rightBed]) if (o.visible) scan(o, village.position.x, village.position.z, 'village', 'village');   // what is drawn: hidden meshes don't count
+      for (const o of [trackMesh, leftBed]) if (o.visible) scan(o, village.position.x, village.position.z, 'village', 'village');   // what is drawn: hidden meshes don't count
       for (const [i, g] of chunks) for (const o of g.children) if (o.isMesh && !o.isInstancedMesh && o.geometry.attributes.color && o.material === chunkMat) scan(o, 0, 0, 'chunk ' + i, g.userData.line);
       return { segs, stride, kind: trip.kind, active: trip.active, villageX: trip.villageX, shownX: trip.shownX };
     },

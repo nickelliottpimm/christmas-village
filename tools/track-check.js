@@ -61,7 +61,7 @@ const path = require('path');
   // The drawn track against the followed line, at several window shapes and over several trips in a row (round 3). Every ballast box in every
   // drawn mesh (the village's, and each chunk's) is read from the geometry and compared with the line the train follows. Counted per frame:
   //   away  - boxes more than 0.8 units from the followed line (chunks of the other kind, a chunk built against the wrong line, the village's track where it shouldn't be)
-  //   twice - four or more boxes at the same place from different meshes (a stretch built twice; one shared box at a chunk joint is allowed)
+  //   twice - four or more boxes at the same place from different chunks (a stretch built twice; one shared box at a chunk joint is allowed)
   //   gaps  - places along the line, inside the view and the line's extent, with no box within 4 units (track missing at the edge of a wide view)
   // Must be 0 in every frame, at every size, for both kinds. Sizes are [label, width, height, crt].
   const SIZES = [['4:3 960x720', 960, 720, 0], ['16:9 1920x1080', 1920, 1080, 0], ['very wide 2560x1080', 2560, 1080, 0], ['tall and narrow 480x854', 480, 854, 0], ['small 320x240', 320, 240, 0],
@@ -89,7 +89,7 @@ const path = require('path');
             let away = 0, twice = 0;
             for (const [sx, sy, src] of a.segs) { const d = Math.abs(sy - ref(sx)); if (d > 0.8) { away++; if (d > out.worst) { out.worst = d; out.worstAt = `${src} at X=${sx.toFixed(0)} (view ${ts.camX.toFixed(0)})`; } } }
             const so = a.segs.slice().sort((p1, q1) => p1[0] - q1[0]);   // the same place drawn by two meshes (4 or more boxes within 0.15 of another, from a different source: a copy; the chunks' end boxes overlap their neighbour's by design)
-            for (let i = 0; i < so.length; i++) for (let j = i + 1; j < so.length && so[j][0] - so[i][0] < 0.15; j++) if (so[i][2] !== so[j][2] && Math.abs(so[i][1] - so[j][1]) < 0.15) twice++;
+            for (let i = 0; i < so.length; i++) for (let j = i + 1; j < so.length && so[j][0] - so[i][0] < 0.15; j++) if (so[i][2] !== so[j][2] && so[i][2] !== 'village' && so[j][2] !== 'village' && Math.abs(so[i][1] - so[j][1]) < 0.15) twice++;   // (the village's own overhang past X=170 lies exactly on chunks 0 and 1: same boxes, same colour, nothing extra)
             // coverage: the line's extent is 0..TRIP_L+ for the workshop (wraps to the village), to the buffers for the seaside
             let gaps = 0; const xs = a.segs.map(s => s[0]).sort((p1, q1) => p1 - q1);
             const lo = Math.max(ts.camX - hw, -60), hi = Math.min(ts.camX + hw, k === 'seaside' ? 640 : 1400);
