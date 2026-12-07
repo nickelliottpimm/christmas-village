@@ -290,7 +290,7 @@ const actions = {
   full: () => {
     const el = document.documentElement;
     if (document.fullscreenElement) document.exitFullscreen();
-    else el.requestFullscreen?.().catch(() => {});
+    else if (document.fullscreenEnabled) el.requestFullscreen?.().catch(() => {}); // an embedding page may not allow it: then F does nothing
   },
 };
 const keymap = { t: 'fast', n: 'jump', s: 'snow', b: 'bw', o: 'safe', v: 'scan', f: 'full', c: 'crt', j: 'trip', w: 'sea' };
@@ -318,7 +318,9 @@ for (const ev of ['pointermove', 'pointerdown', 'wheel', 'touchstart']) addEvent
 wake();
 
 // keep the screen on while it's running, where the browser allows it
-const keepAwake = () => navigator.wakeLock?.request('screen').catch(() => {});
+// (a frame embedded without permission for it just doesn't ask: no console noise)
+const canWake = () => { try { return document.permissionsPolicy ? document.permissionsPolicy.allowsFeature('screen-wake-lock') : true; } catch (e) { return false; } };
+const keepAwake = () => { try { if (canWake()) navigator.wakeLock?.request('screen').catch(() => {}); } catch (e) { /* refused: carry on */ } };
 keepAwake();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
 

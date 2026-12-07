@@ -226,3 +226,13 @@ Goal: a self-running Christmas village for the web and CRT TVs. It is a project 
 - Houses at zoom 2 are ~34 px wide on the 320 base. Recheck in the new layout on the CRT.
 - Frame rate on the owner's machine was 30 fps before stage 2. Stage 2 and the curved railway add ~15% triangles per frame and a few draw calls; check it still holds 30 with `?debug=1`.
 - Not yet tested over hours of running on real hardware (6-hour session).
+
+## Merge to main and going on the website (7 Dec 2026)
+- **Merged:** `claude/seaside` (last commit `1d9f3b9`) into `main` with a plain merge (no squash), on the owner's explicit approval, 7 Dec 2026; the merge commit is `4aa638d`. After it: `npm ci && npm run build` pass; `crt-check`, `cycle-check` (3 cycles), `track-check` and `overlay-check` pass on main. The deployed page (christmas-village-ten.vercel.app) was byte-identical to the build, loaded without console errors, ran the cycle by itself, W and J took their trips and V toggled the overlay.
+- **v1.0 stays locked** on `release/v1.0` as the fallback. It was not touched; no other branch was touched or deleted. The rule "never merge into `main` without the owner's explicit approval" stands: this merge had it.
+- **Embedded test: done** (`tools/embed-test.html`, hidden, not linked from the site; `tools/embed-check.js`): the village in an iframe at 960x720, 1920x1080, 480x854 and 320x240, sized from the iframe's own window; fullscreen and wake lock being refused breaks nothing (the page now doesn't ask for either when the embedding page hasn't allowed it, so no console noise); the V key and button work inside. Click a frame before keys work. Left: the same test on the real website's page.
+
+## Before going on the website
+- [ ] Embedded test on the real site (`tools/embed-test.html?src=<the page>`; the real page's iframe `allow` settings, if it gives fullscreen).
+- [ ] An overnight run on the real machine (the TV's browser): frame rate, heap, no reload, the cycle still turning in the morning.
+- [ ] A phone check: sizing, touch wakes the buttons, V works, nothing too small to read.

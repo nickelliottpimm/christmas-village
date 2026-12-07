@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex">
+<title>Embed test (not part of the site)</title>
+<style>
+  body{margin:12px;background:#1b1b22;color:#ddd;font:13px ui-monospace,monospace}
+  .f{display:inline-block;vertical-align:top;margin:0 12px 16px 0}
+  iframe{border:1px solid #666;background:#000;display:block}
+</style></head><body>
+<h3>Christmas village in an iframe</h3>
+<p><b>Click a frame before keys work</b> (keys go to the frame that has focus: T, N, S, W, J, V, C...). The frames have no allow="fullscreen" on purpose: F and the wake lock may be refused, and nothing should break.
+Open as <code>tools/embed-test.html</code> after <code>npm run build</code> (uses ../dist/index.html), or add <code>?src=https://your-site/</code> to test the real site.</p>
+<div id="frames"></div>
+<script>
+  const src = new URLSearchParams(location.search).get('src') || '../dist/index.html';
+  const only = new URLSearchParams(location.search).get('only'); // ?only=0..3 shows one frame (the checks use it)
+  [[960, 720], [1920, 1080], [480, 854], [320, 240]].forEach(([w, h], i) => {
+    if (only !== null && +only !== i) return;
+    const d = document.createElement('div'); d.className = 'f';
+    d.innerHTML = '<div>' + w + ' x ' + h + '</div>';
+    const f = document.createElement('iframe'); f.src = src; f.width = w; f.height = h; f.title = 'village ' + w + 'x' + h;
+    d.appendChild(f); document.getElementById('frames').appendChild(d);
+  });
+</script></body></html>
