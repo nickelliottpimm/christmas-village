@@ -1135,7 +1135,7 @@ export function buildVillage(world) {
   const seaLampMat = new THREE.MeshBasicMaterial(); seaLampMat.polygonOffset = true; seaLampMat.polygonOffsetFactor = -2; seaLampMat.polygonOffsetUnits = -4;
   let ws = null; // the live workshop: its lights and animated parts, to be driven by update()
   let sea = null; // the live coast: its lights, the station's vent
-  let fair = null; // the live fair: its lights, the wheel's bulbs, the gondolas and horses (still in round 1)
+  let fair = null; // the live fair: its lights, the wheel's bulbs and gondolas' lit bands, the gondolas, the horses (still in round 1b)
   /* the workshop's one moving part: the reindeers' heads, an instanced mesh on the deer's compiled material (so nothing
      compiles on arrival). The elves' animation (two leg poses, carried parcels, a dropped pile) was taken out in the
      freeze; it is recoverable from commit 3388449 (elfAt, runWorkshop, ELF_GEO, PARCEL_GEO). */
@@ -1432,15 +1432,15 @@ export function buildVillage(world) {
     g.userData.ws = true;
   }
 
-  /* ---------- the Christmas fair (round 1: layout only, for approval) ----------
+  /* ---------- the Christmas fair (round 1b: layout only, for approval) ----------
      The third journey's scene, at the stop (screen x FAIR_X), built like the workshop: in the chunk that holds TRIP_B, everything aligned to
      the world axes like the village houses (+x faces screen right-down, +z left-down), so two sides and the roofs show. Only the halt (the
-     platform, the planks over the line, the nameboard and the arch of bulbs) follows the track. One voxel mesh on the chunks' compiled
-     material (big top, wheel frame, helter-skelter, merry-go-round base and roof, stalls; casts shadows), trodden snow in the chunk's flat
-     mesh, the fair's bulbs and lit panes in one instanced mesh (light kinds 100 and up: amber, cream, soft teal, soft rose), soft pools and
-     discs on the snow. No real lights, no new shader programs. Built for round 2: the wheel's frame is still, and its gondolas (two
-     instanced meshes, one per colour) and rim bulbs (their own instanced mesh) are separate parts that can travel round it; the
-     merry-go-round's roof and base are still, and its six horses are one instanced mesh. Nothing moves in round 1.
+     platform, the crossing, the nameboard and the arch of bulbs) follows the track. One voxel mesh on the chunks' compiled material (big top,
+     wheel frame, helter-skelter, merry-go-round base and roof, stalls; casts shadows), trodden snow in the chunk's flat mesh, the fair's
+     bulbs and lit panes in one instanced mesh (light kinds 100 and up: amber, cream, soft teal, soft rose), soft pools and discs on the snow.
+     No real lights, no new shader programs. Built for round 2: the wheel's frame is still, and its gondolas (two instanced meshes, one per
+     colour) and rim bulbs and the gondolas' lit window bands (together in one instanced mesh) are separate parts that can travel round it;
+     the merry-go-round's roof and base are still, and its four horses are two instanced meshes (one per coat). Nothing moves yet.
      Local coordinates are world units from the ground point under screen (FAIR_X, 0); P(sx, sy) gives the local point under a screen
      offset from the stop's view centre. Heights: 1 voxel up is 0.866 screen units up. */
   const [FX, FZ] = Gf(FAIR_X, 0).map(Math.round);
@@ -1448,28 +1448,29 @@ export function buildVillage(world) {
   const FAIR_WHEEL = { R: 19, HH: 29, N: 8, BULBS: 32 };   // rim radius, hub height, gondolas, rim bulbs
   const FAIR_GEO = {
     // a gondola, hung from its axle (the origin) between the two rims: the axle runs along z through both rims, the cab hangs below,
-    // upright. One per colour (an instance colour would need a new shader variant): plum and amber, with cream roofs and window bands
+    // upright. One per colour (an instance colour would need a new shader variant): plum and amber, with cream roofs. Its lit window
+    // band is a box of its own (after the rim bulbs, in their mesh), so it glows warm at night like the village's windows
     gondola: [[C.plum, C.plum2], [C.amber, C.amber2]].map(([body, dark]) => fairPart(v => {
       v.box(0, 0, -5, 0, 0, 5, C.iron);                                     // the axle, 11 long: through both rims
-      for (const z of [-3, 3]) v.box(0, -2, z, 0, -1, z, C.iron);          // hangers
-      v.box(-3, -3, -3, 3, -3, 3, C.cream);                                 // roof, 7 x 7: it fills the gap between the rims
-      v.box(-2, -8, -2, 2, -4, 2, body);                                    // the cab, 5 x 5 x 5
-      v.box(-2, -6, -2, 2, -5, 2, (x, y, z) => (Math.abs(x) === 2 || Math.abs(z) === 2) && y === -5 ? C.cream : body); // a cream window band
-      v.box(-2, -8, -2, 2, -8, 2, dark);
+      for (const z of [-2, 2]) v.box(0, -1, z, 0, -1, z, C.iron);          // hangers
+      v.box(-4, -2, -3, 4, -2, 3, C.cream);                                 // roof, 9 x 7: it fills the gap between the rims
+      v.box(-3, -8, -3, 3, -3, 3, body);                                    // the cab, 7 x 6 x 7
+      v.box(-3, -8, -3, 3, -8, 3, dark);                                    // its floor
     }, -0.5, -0.5, -0.5)),
-    // a merry-go-round horse, nose along +x, on its pole (the origin at the pole's foot, on the floor). Chunky: 3 wide, prancing
-    horse: fairPart(v => {
-      const H = C.cream;
-      v.box(-3, 4, -1, 3, 6, 1, H);                                         // body
-      v.box(3, 7, -1, 4, 8, 1, H);                                          // neck
-      v.box(4, 9, -1, 6, 10, 1, H); v.box(7, 9, -1, 7, 9, 1, H);            // head, nose down
-      v.box(2, 7, -1, 2, 9, 1, C.amber);                                    // mane
-      v.box(4, 2, -1, 5, 3, 1, H);                                          // front legs, raised
-      v.box(-3, 1, -1, -2, 3, 1, H);                                        // back legs
-      v.box(-4, 3, 0, -4, 6, 0, C.amber);                                   // tail
-      v.box(-1, 7, -1, 1, 7, 1, C.plum); v.box(-1, 5, -2, 1, 6, -2, C.plum); v.box(-1, 5, 2, 1, 6, 2, C.plum); // saddle and its cloth
-      for (const y of [0, 1, 2, 3, 8, 9, 10, 11, 12]) v.set(0, y, 0, C.gold); // the pole, below and above (to the canopy)
-    }, -0.5, 0, -0.5),
+    // a merry-go-round horse, nose along +x, on its gold pole (the origin at the pole's foot, on the floor). Big and plain, prancing:
+    // back legs down, front legs raised, an arched neck up to a head with ears, a mane and tail, a plum saddle. Two coats (an instance
+    // colour would need a new shader variant): cream with an amber mane, and amber with a cream mane
+    horse: [[C.cream, C.amber], [C.amber, C.cream]].map(([H, M]) => fairPart(v => {
+      for (const z of [-1, 1]) { v.box(-3, 1, z, -2, 4, z, H); v.box(2, 3, z, 4, 4, z, H); v.box(4, 2, z, 5, 2, z, H); } // legs: back down, front raised and bent
+      v.box(-3, 5, -1, 3, 8, 1, H);                                         // body
+      v.box(3, 9, -1, 4, 10, 1, H); v.box(4, 11, -1, 5, 12, 1, H);          // neck, arched up and forward
+      v.box(5, 12, -1, 8, 13, 1, H); v.box(7, 11, -1, 8, 11, 1, H);         // head and muzzle, nose down
+      v.set(5, 14, -1, H); v.set(5, 14, 1, H);                              // ears
+      v.box(2, 9, 0, 2, 11, 0, M); v.box(3, 11, 0, 3, 13, 0, M);            // mane, along the neck's crest
+      v.box(-4, 5, -1, -4, 8, 1, M); v.box(-5, 3, -1, -5, 6, 1, M);         // tail, falling back
+      v.box(-1, 9, -1, 1, 9, 1, C.plum);                                    // saddle
+      for (let y = 0; y <= 17; y++) if (y < 5 || y > 9) v.set(0, y, 0, C.gold); // the pole, below and above (up to the canopy)
+    }, -0.5, 0, -0.5)),
   };
   function buildFair(g, parts) {
     const v = new Vox(), fg = new THREE.Group();
@@ -1505,58 +1506,61 @@ export function buildVillage(world) {
       }
     };
 
-    /* the halt: a low platform on the near side, a nameboard at its left end, planks over the line just past the loco, and over them,
-       on the far side, an arch of bulbs: the way in. Track-aligned, in the chunk's track mesh. */
+    /* the halt: a low platform on the near side and a nameboard at its left end; right of the train, a crossing (three boards in the
+       path's colours over the line, trodden snow to it along the near side) and over it, on the far side, an arch of bulbs: the way in.
+       Track-aligned, in the chunk's track mesh. */
     parts.push(...strip(S0 - 37, S0 + 9, 6, 0.4, 0.8, 4.4, C.stone), ...strip(S0 - 37, S0 + 9, 4.1, 0.85, 0.15, 0.7, C.cream));
     parts.push(part(S0 - 35, 7.4, 2.2, 1, 3.6, 0.8, C.post), part(S0 - 29, 7.4, 2.2, 1, 3.6, 0.8, C.post),
       part(S0 - 32, 7.4, 4.4, 8, 2, 0.6, C.plum), part(S0 - 32, 7.5, 4.4, 6, 0.8, 0.6, C.amber));                 // nameboard
-    const AS = S0 + 17, AC = -9, AR = 6, AY = 9;                                                                // the arch: centre along the line, across it, radius, post height
-    parts.push(part(AS, 0, 0.95, 7, 0.4, 13, C.timber2));                                                      // planks over the line
+    const AS = S0 + 53, AC = -8, AR = 5, AY = 9;                                                                // the arch: centre along the line, across it, half width, post height
+    for (const [d, col] of [[-2.2, C.path], [0, C.path2], [2.2, C.path]]) parts.push(part(AS + d, 0, 0.8, 1.8, 0.3, 9, col)); // the crossing's boards, between the sleepers
     for (const d of [-AR, AR]) parts.push(part(AS + d, AC, AY / 2, 2, AY, 2, C.plum));                          // posts
-    for (let k = 0; k <= 14; k++) { const a = Math.PI * k / 14; parts.push(part(AS + AR * Math.cos(a), AC, AY + AR * Math.sin(a), 2, 2, 2, C.teal)); }
-    for (let k = 0; k <= 8; k++) { const a = Math.PI * k / 8, [x, z] = local(trackFrame(AS + AR * Math.cos(a), AC + 1.5)); light(lm(x, AY + AR * Math.sin(a), z), bulbK(k % 2)); }
+    for (let k = 0; k <= 12; k++) { const a = Math.PI * k / 12; parts.push(part(AS + AR * Math.cos(a), AC, AY + AR * Math.sin(a), 2, 2, 2, C.teal)); }
+    for (let k = 0; k <= 6; k++) { const a = Math.PI * k / 6, [x, z] = local(trackFrame(AS + AR * Math.cos(a), AC + 1.5)); light(lm(x, AY + AR * Math.sin(a), z), bulbK(k % 2)); }
     for (const d of [-AR, AR]) for (const y of [2.5, 5.5]) { const [x, z] = local(trackFrame(AS + d, AC + 1.5)); light(lm(x, y, z), bulbK(3)); }
-    { const [x, z] = local(trackFrame(AS, AC - 1)); disc(x, z, 18); }
+    { const [x, z] = local(trackFrame(AS, AC - 1)); disc(x, z, 16); }
     const archIn = local(trackFrame(AS, AC - 4)), archOut = local(trackFrame(AS, AC + 2));
+    trodden([local(trackFrame(S0 + 10, 6.5)), local(trackFrame(AS - 6, 6.5)), local(trackFrame(AS, 5))], 5);   // from the platform's end to the crossing
+    trodden([archOut, archIn], 6);
 
-    /* the merry-go-round, centre: the warm heart. A round base with a gold rim, a lit column, a pointed roof in plum and cream with a
-       scalloped edge and bulbs under it; six cream horses (their own mesh) */
-    const [cx, cz] = P(-5, -24), RC = 13, CH = 15;                                            // centre, radius, the canopy's height
+    /* the merry-go-round, centre: the warm heart. A round base with a gold rim, a lit column, a pointed roof in plum and cream on a
+       canopy drawn in from the base's edge and set high, with a scalloped edge and bulbs under it; four big horses, cream and amber (their own meshes) */
+    const [cx, cz] = P(-7, -24), RC = 12, CR = 11, CH = 20;                                   // centre, the base's radius, the canopy's radius and height
     const sector = (x, z, n) => Math.floor((Math.atan2(z + 0.5, x + 0.5) + Math.PI) / (2 * Math.PI) * n) % n;
     {
-      for (let x = -RC - 2; x <= RC + 1; x++) for (let z = -RC - 2; z <= RC + 1; z++) {
+      for (let x = -RC - 1; x <= RC; x++) for (let z = -RC - 1; z <= RC; z++) {
         const d = Math.hypot(x + 0.5, z + 0.5), st = sector(x, z, 16) % 2 ? C.cream : C.plum;
         if (d <= RC) { v.set(cx + x, 0, cz + z, C.plum2); v.set(cx + x, 1, cz + z, d > RC - 1.3 ? C.gold : hash(x, z, 71) < 0.3 ? C.timber : C.timber2); }
-        if (d <= RC + 1.2) v.set(cx + x, CH, cz + z, st);                                     // the canopy, overhanging, high enough that the horses show under it
-        if (d > RC - 0.3 && d <= RC + 1.2 && sector(x, z, 32) % 2) v.set(cx + x, CH - 1, cz + z, st); // scalloped edge
+        if (d <= CR) v.set(cx + x, CH, cz + z, st);                                            // the canopy, high and drawn in, so the horses show under it
+        if (d > CR - 1.5 && d <= CR && sector(x, z, 32) % 2) v.set(cx + x, CH - 1, cz + z, st); // scalloped edge
       }
       for (let y = CH + 1; y <= CH + 5; y++) {                                                 // the pointed roof
-        const r = RC + 1.2 - 2.2 * (y - CH);
-        for (let x = -RC; x <= RC; x++) for (let z = -RC; z <= RC; z++) if (Math.hypot(x + 0.5, z + 0.5) <= r) v.set(cx + x, y, cz + z, sector(x, z, 16) % 2 ? C.cream : C.plum);
+        const r = CR - 2 * (y - CH);
+        for (let x = -CR; x <= CR; x++) for (let z = -CR; z <= CR; z++) if (Math.hypot(x + 0.5, z + 0.5) <= r) v.set(cx + x, y, cz + z, sector(x, z, 16) % 2 ? C.cream : C.plum);
       }
       v.box(cx - 1, CH + 6, cz - 1, cx, CH + 8, cz, C.gold);                                   // finial
       for (let y = 2; y < CH; y++) v.box(cx - 2, y, cz - 2, cx + 1, y, cz + 1, y === 2 || y === CH - 1 ? C.gold : C.plum); // the column
-      light(lm(cx + 2.1, 8.5, cz, 0.25, 9, 3), 3); light(lm(cx, 8.5, cz + 2.1, 3, 9, 0.25), 3); // its lit mirror panels, on the two faces the camera sees: warm all day
-      disc(cx, cz, 27, 2.2, 2.06);                                                             // and the floor under the canopy glows at night, so the horses stand out against it
+      light(lm(cx + 2.1, 11, cz, 0.25, 14, 3), 4); light(lm(cx, 11, cz + 2.1, 3, 14, 0.25), 4); // its mirror panels, on the two faces the camera sees: dark by day (the cream horses show against them), lit at night (the horses stand dark against them)
+      disc(cx, cz, 25, 2.2, 2.06);                                                             // and the floor under the canopy glows at night, so the horses stand out against it
       for (let k = 0; k < 32; k++) {                                                           // bulbs under the scallops, on the side the camera sees
         const a = (k + 0.5) * Math.PI / 16 - Math.PI;
-        if (facing(a)) bulb(cx + (RC + 0.6) * Math.cos(a), CH - 2, cz + (RC + 0.6) * Math.sin(a), k % 2);
+        if (facing(a)) bulb(cx + (CR - 0.4) * Math.cos(a), CH - 2, cz + (CR - 0.4) * Math.sin(a), k % 2);
       }
       for (let k = 0; k < 16; k++) {                                                           // the rounding boards: a lit panel on each plum stripe of the canopy's edge, warm all day
         const a = (k + 0.5) * Math.PI / 8 - Math.PI;
-        if (k % 2 === 0 && facing(a)) light(lm(cx + (RC + 1.3) * Math.cos(a), CH + 0.5, cz + (RC + 1.3) * Math.sin(a), 0.3, 0.8, 3.2, -a), 0);
+        if (k % 2 === 0 && facing(a)) light(lm(cx + (CR + 0.1) * Math.cos(a), CH + 0.5, cz + (CR + 0.1) * Math.sin(a), 0.3, 0.8, 3, -a), 0);
       }
-      for (let k = 0; k < 12; k++) { const a = (k + 0.5) * Math.PI / 6 - Math.PI; if (facing(a)) bulb(cx + 11.4 * Math.cos(a), CH + 1.6, cz + 11.4 * Math.sin(a), k % 2 ? 3 : 0); } // a ring on the roof
-      disc(cx, cz, 48, 1.4);                                                                   // a warm ring on the snow round it at night
+      for (let k = 0; k < 12; k++) { const a = (k + 0.5) * Math.PI / 6 - Math.PI; if (facing(a)) bulb(cx + 9.4 * Math.cos(a), CH + 1.6, cz + 9.4 * Math.sin(a), k % 2 ? 3 : 0); } // a ring on the roof
+      disc(cx, cz, 44, 1.4);                                                                   // a warm ring on the snow round it at night
     }
-    const horseM = [];
-    for (let k = 0; k < 6; k++) {
-      const a = Math.PI / 6 + k * Math.PI / 3, up = k % 2;                                     // alternately up and down a voxel (round 2 moves them)
-      horseM.push(lm(cx + 9 * Math.cos(a), 2 + up, cz + 9 * Math.sin(a), 1, 1, 1, -a - Math.PI / 2)); // facing along the way round
+    const horseM = [[], []];
+    for (let k = 0; k < 4; k++) {
+      const a = Math.PI / 4 + k * Math.PI / 2, up = k % 2;                                     // the front one side-on to the camera, against the dark mirrors; alternately up a voxel (round 2 moves them)
+      horseM[k % 2].push(lm(cx + 8.5 * Math.cos(a), 2 + up, cz + 8 * Math.sin(a), 1, 1, 1, -a - Math.PI / 2)); // facing along the way round
     }
 
     /* the big top, upper left: wide red and cream stripes on the walls and the roof, a scalloped edge, a glowing doorway facing the
-       camera with teal flaps pulled back, a gold pole and one amber flag */
+       camera with teal flaps pulled back, a gold pole and one amber flag (approved in round 1) */
     const [bx, bz] = P(-35, 9), BR = 15;
     {
       const stripe = (x, z) => sector(x, z, 12) % 2 ? C.cream : C.red;
@@ -1579,37 +1583,43 @@ export function buildVillage(world) {
     }
     const bigTopDoor = [bx + (BR + 3) * Math.cos(Math.PI / 4), bz + (BR + 3) * Math.sin(Math.PI / 4)];
 
-    /* the helter-skelter, upper middle: a tall square tower in teal and cream bands, a spiral slide in bold steps (2 up, an eighth of a
-       turn each) going round it 2.2 times to a run-out at the front, a gallery and a plum pointed cap */
-    const [hx, hz] = P(0, 9), HT = 26, SPT = 6;
+    /* the helter-skelter, upper middle: a tall round tower in upright teal and cream stripes with a plum pointed cap, and round it one continuous
+       slide, 3 wide and 3 deep with a raised outer edge, falling steadily all the way: from a dark doorway at the top on the left, two and an eighth
+       turns down past the front each time, to a run-out on toward the right. Each lap is 12 below the last, so the spiral reads; bulbs
+       along its edge show it at night. */
+    const [hx, hz] = P(0, 10), TOP = 26, TURNS = 2.125, DROP = (TOP - 1) / TURNS, A0 = 3 * Math.PI / 4, RI = 3.6, RO = 6.6;
     {
-      const turns = HT / (2 * SPT), A0 = Math.PI;                                             // starts at the back left, ends at the front corner
-      for (let ox = -3; ox <= 2; ox++) for (let oz = -3; oz <= 2; oz++) for (let y = 0; y <= HT + 2; y++) v.set(hx + ox, y, hz + oz, ((y / 3) | 0) % 2 ? C.cream : C.teal);
-      for (let ox = -6; ox <= 5; ox++) for (let oz = -6; oz <= 5; oz++) {
-        const m = Math.max(Math.abs(ox + 0.5), Math.abs(oz + 0.5));
-        if (m < 3.5) continue;
-        let f = (Math.atan2(oz + 0.5, ox + 0.5) - A0) / (2 * Math.PI); f -= Math.floor(f);
-        for (let n = 0; n < 2; n++) {
-          const t = n + f;
-          if (t > turns) continue;
-          const y = HT - 2 * Math.floor(t * SPT);
-          if (y < 1) continue;
-          v.set(hx + ox, y, hz + oz, C.amber); v.set(hx + ox, y - 1, hz + oz, C.plum2);
-          if (m > 5) v.set(hx + ox, y + 1, hz + oz, C.plum);                                 // the outer rail
+      const turnOf = th => { let f = (A0 - th) / (2 * Math.PI); return f - Math.floor(f); };   // how far round from the top, 0..1
+      for (let ox = -7; ox <= 6; ox++) for (let oz = -7; oz <= 6; oz++) {
+        const px = ox + 0.5, pz = oz + 0.5, d = Math.hypot(px, pz), th = Math.atan2(pz, px);
+        if (d <= RI) for (let y = 0; y <= TOP + 3; y++) v.set(hx + ox, y, hz + oz, d > 2.6 && y > TOP && Math.abs(turnOf(th) - Math.round(turnOf(th))) < 0.07 ? C.iron : sector(ox, oz, 12) % 2 ? C.cream : C.teal); // the tower in upright stripes (so the slide's bands stand out across them), a doorway at the top
+        if (d <= RI || d > RO) continue;
+        for (let n = 0; n < 3; n++) {
+          const t = turnOf(th) + n;
+          if (t > TURNS + 1e-6) continue;
+          const y = TOP - Math.round(t * DROP);
+          v.set(hx + ox, y, hz + oz, C.amber); v.set(hx + ox, y - 1, hz + oz, d > RO - 1 ? C.amber2 : C.plum2); v.set(hx + ox, y - 2, hz + oz, C.plum2); // 3 deep, its outer face amber
+          if (d > RO - 1) v.set(hx + ox, y + 1, hz + oz, C.plum);                            // the raised outer edge
         }
       }
-      for (let ox = 3; ox <= 5; ox++) for (let oz = 3; oz <= 9; oz++) { v.set(hx + ox, 1, hz + oz, C.amber); v.set(hx + ox, 0, hz + oz, C.plum2); if (ox === 5) v.set(hx + ox, 2, hz + oz, C.plum); } // the run-out at the foot, on toward the camera
-      for (let ox = -5; ox <= 4; ox++) for (let oz = -5; oz <= 4; oz++) v.set(hx + ox, HT + 3, hz + oz, C.amber);   // the gallery
-      for (let k = 0; k < 5; k++) for (let ox = -4 + k; ox <= 3 - k; ox++) for (let oz = -4 + k; oz <= 3 - k; oz++) v.set(hx + ox, HT + 4 + k, hz + oz, C.plum); // the cap
-      v.box(hx - 1, HT + 9, hz - 1, hx, HT + 10, hz, C.gold);
-      for (let k = -5; k <= 4; k += 3) { bulb(hx + 5.5, HT + 2, hz + k + 0.5, 3); bulb(hx + k + 0.5, HT + 2, hz + 5.5, 2); } // bulbs under the gallery's two faces the camera sees
-      disc(hx + 4, hz + 4, 16);
+      for (let ox = 0; ox <= 12; ox++) for (let oz = 4; oz <= 6; oz++) { v.set(hx + ox, 1, hz + oz, C.amber); v.set(hx + ox, 0, hz + oz, C.plum2); if (oz === 6) v.set(hx + ox, 2, hz + oz, C.plum); } // the run-out, on along +x
+      for (let k = 0; k < 5; k++) {                                                            // the cap
+        const r = 5.2 - k;
+        for (let ox = -6; ox <= 5; ox++) for (let oz = -6; oz <= 5; oz++) if (Math.hypot(ox + 0.5, oz + 0.5) <= r) v.set(hx + ox, TOP + 4 + k, hz + oz, sector(ox, oz, 8) % 2 ? C.plum : C.plum2);
+      }
+      v.box(hx - 1, TOP + 9, hz - 1, hx, TOP + 10, hz, C.gold);
+      for (let k = 0; k < 12; k++) { const a = (k + 0.5) * Math.PI / 6 - Math.PI; if (facing(a)) bulb(hx + 4.4 * Math.cos(a), TOP + 3, hz + 4.4 * Math.sin(a), k % 2 ? 2 : 3); } // bulbs under the cap
+      for (let k = 1; k < TURNS * 14; k++) {                                                   // bulbs along the slide's edge, on the side the camera sees
+        const t = k / 14, a = A0 - 2 * Math.PI * t;
+        if (Math.cos(a - Math.PI / 4) > 0) bulb(hx + 6.6 * Math.cos(a), TOP - Math.round(t * DROP) + 2, hz + 6.6 * Math.sin(a), k % 2 ? 2 : 3);
+      }
+      disc(hx + 3, hz + 3, 20);
     }
-    const helterFoot = [hx + 4, hz + 12];
+    const helterFoot = [hx + 14, hz + 5];
 
-    /* the ferris wheel, upper right, in 3/4 view: its face turned down-left (+z), toward the middle. Two rims 9 apart in depth (teal,
-       the far one darker), eight spokes each, an axle on two A-frames (plum), a boarding deck; eight gondolas hung between the rims and 32
-       bulbs round the near rim, all in meshes of their own */
+    /* the ferris wheel, upper right, in 3/4 view (approved in round 1): its face turned down-left (+z), toward the middle. Two rims 9
+       apart in depth (teal, the far one darker), eight spokes each, an axle on two A-frames (plum), a boarding deck; eight gondolas hung
+       between the rims and 32 bulbs round the near rim, all in meshes of their own */
     const [wx, wzm] = P(36, -7), { R: WR, HH, N: WN, BULBS: WB } = FAIR_WHEEL, ZN = wzm + 4, ZF = wzm - 5;
     {
       for (let x = -WR - 2; x <= WR + 1; x++) for (let y = -WR - 2; y <= WR + 1; y++) {
@@ -1636,45 +1646,78 @@ export function buildVillage(world) {
       for (let k = 0; k < WB; k++) { const a = k * 2 * Math.PI / WB; wheelB.push(lm(wx + WR * Math.cos(a), HH + WR * Math.sin(a), ZN + 2.5)); wheelK.push(bulbK(k % 4 === 3 ? 3 : k % 2)); }
       disc(wx, wzm, 22);
     }
-    const gondolaM = [[], []];
-    for (let k = 0; k < WN; k++) { const a = k * 2 * Math.PI / WN + Math.PI / 2; gondolaM[k % 2].push(lm(wx + WR * Math.cos(a), HH + WR * Math.sin(a), wzm + 0.5)); }
+    const gondolaM = [[], []], gondolaL = [];
+    for (let k = 0; k < WN; k++) {
+      const a = k * 2 * Math.PI / WN + Math.PI / 2, gx = wx + WR * Math.cos(a), gy = HH + WR * Math.sin(a);
+      gondolaM[k % 2].push(lm(gx, gy, wzm + 0.5));
+      gondolaL.push(lm(gx, gy - 5, wzm + 0.5, 7.3, 1.6, 7.3));                               // its lit window band, all round the cab
+    }
     const wheelFoot = [wx + 7, wzm + 7];
 
-    /* four stalls in two pairs (the village's stall shape), lower left facing +x and lower right facing +z; the third is the hot chocolate stall */
-    const AWN_F = [[C.plum, C.cream], [C.teal, C.cream], [C.amber, C.cream], [C.teal, C.amber]];
-    const GOODS_F = [[C.amber, C.plum], [C.cream, C.teal], [C.cocoa, C.cream], [C.plum, C.amber]];
+    /* the stalls: seven, a quarter bigger than the village's (7 wide, 5 deep, roofs 9 x 7 under snow, posts 7 high), in two gently curved rows that
+       line lanes in to the merry-go-round: four lower left facing +x (screen right-down), three lower right facing +z (left-down), with
+       the crossing's lane running along them. Striped awnings in plum, teal, amber and cream (no red), four bulbs under each, a warm lit
+       counter front and back, a glow on the snow; three wear a chunky sign on the roof: a candy cane, a pretzel and a mug. */
+    const AWN_F = [[C.plum, C.cream], [C.teal, C.cream], [C.amber, C.plum], [C.cream, C.teal], [C.teal, C.amber], [C.amber, C.cream], [C.plum, C.amber]];
+    const GOODS_F = [[C.amber, C.plum], [C.cream, C.teal], [C.rose, C.cream], [C.plum, C.amber], [C.amber2, C.cream], [C.cocoa, C.cream], [C.teal, C.gold]];
     const fm = modelIn(v);
-    const fstall = (sx, sz, rot, n) => {
-      const m = fm(sx, sz, rot);
-      stallShape(m, n + 7, AWN_F[n], GOODS_F[n], p => light(lm(p.x, p.y, p.z), bulbK(n === 2 ? 0 : undefined)), p => disc(p.x, p.z, 10, 1.3));   // (the model is in the fair's own coordinates)
-      const b = m.at(3, 3, 1.15); light(lm(b.x, b.y, b.z, rot % 2 ? 0.3 : 4, 2, rot % 2 ? 4 : 0.3), 0);   // a warm lit back wall inside the booth
-      return m;
+    const SIGNS = {
+      cane: ({ put }) => {                                                                      // a candy cane, 2 thick, rose and cream stripes
+        for (const [x, y] of [[2, 9], [3, 9], [2, 10], [3, 10], [2, 11], [3, 11], [2, 12], [3, 12], [2, 13], [3, 13], [2, 14], [3, 14], [3, 15], [4, 15], [4, 16], [5, 16], [5, 15], [6, 15], [6, 14], [5, 14], [6, 13], [5, 13]])
+          for (const z of [2, 3]) put(x, y, z, ((x + y) & 3) < 2 ? C.rose : C.cream);
+      },
+      pretzel: ({ put }) => {                                                                   // a pretzel: a heart-shaped knot with two loops, salted
+        for (let x = -2; x <= 8; x++) for (let y = 9; y <= 16; y++) {
+          const hole = (x === 0 || x === 1 || x === 5 || x === 6) && (y === 11 || y === 12),
+            edge = (x < 0 || x > 6) && (y === 9 || y === 16) || (x === -2 || x === 8) && y === 10 || x === -2 && y === 15 || x === 8 && y === 15,
+            notch = x >= 2 && x <= 4 && y === 16 || x === 3 && (y === 15 || y === 9);
+          if (hole || edge || notch) continue;
+          for (const z of [2, 3]) put(x, y, z, hash(x, y, 33) < 0.12 ? C.cream : C.amber2);
+        }
+      },
+      mug: ({ box }) => {                                                                       // a mug of hot chocolate: cream, cocoa at the top, a handle
+        box(1, 9, 2, 5, 14, 3, C.cream); box(2, 14, 2, 4, 14, 3, C.cocoa); box(6, 10, 2, 7, 13, 3, C.cream); box(6, 11, 3, 6, 12, 3, C.cocoa);
+      },
     };
-    let leftFront, rightFront;
-    { const [X, Z] = P(-46, -21); fstall(X - 1, Z + 9, 1, 0); fstall(X - 1, Z - 3, 1, 1); leftFront = [X + 6, Z + 3]; }
-    {
-      const [X, Z] = P(43, -21); fstall(X - 9, Z - 1, 0, 3);
-      const hot = fstall(X + 3, Z - 1, 0, 2);                                                  // the hot chocolate stall: a board with a mug on its roof
-      hot.box(0, 7, 1, 5, 10, 1, C.cocoa); hot.box(1, 7, 1, 3, 9, 1, C.cream); hot.box(4, 8, 1, 4, 8, 1, C.cream);
-      rightFront = [X, Z + 7];
-    }
+    const fstall = (sx, sy, rot, n, sign) => {
+      const [X, Z] = P(sx, sy), [ox, oz] = turn(3.5, 2.5, rot), m = fm(Math.round(X - ox), Math.round(Z - oz), rot), { box, put, at } = m;
+      const awn = AWN_F[n], goods = GOODS_F[n];
+      box(0, 0, 0, 6, 6, 0, C.timber2);                                                        // back wall
+      box(0, 0, 1, 0, 1, 2, C.timber2); box(6, 0, 1, 6, 1, 2, C.timber2);                      // low sides
+      box(0, 0, 3, 1, 6, 4, C.timber); box(5, 0, 3, 6, 6, 4, C.timber);                        // front posts, 2 x 2
+      box(2, 0, 3, 4, 1, 4, C.timber2);                                                        // the counter
+      box(2, 2, 3, 2, 2, 4, goods[0]); box(3, 2, 3, 3, 2, 4, goods[1]); box(4, 2, 3, 4, 2, 4, goods[0]); // goods on it
+      box(-1, 7, -1, 7, 7, 5, C.timber);                                                       // roof
+      box(-1, 8, -1, 7, 8, 5, (x, y, z) => (hash(x + 7 * n, z, n) < 0.2 ? C.snow2 : C.snow));   // its snow
+      for (let x = -1; x <= 7; x++) { const c = awn[((x + 1) >> 1) % 2]; put(x, 7, 6, c); put(x, 6, 6, c); if ((x + 1) % 2 === 0) put(x, 5, 6, c); } // striped awning, scalloped
+      for (const x of [0, 2.4, 4.6, 7]) { const p = at(x, 4.5, 6.6); light(lm(p.x, p.y, p.z), bulbK(n % 2 ? 0 : undefined)); }
+      { const p = at(3.5, 1, 5.06); light(lm(p.x, p.y, p.z, rot % 2 ? 0.25 : 3, 1.6, rot % 2 ? 3 : 0.25), 0); } // the lit counter front
+      { const p = at(3.5, 4, 1.15); light(lm(p.x, p.y, p.z, rot % 2 ? 0.3 : 5, 3, rot % 2 ? 5 : 0.3), 0); } // a warm lit back wall inside the booth
+      { const p = at(3.5, 0, 8.5); disc(p.x, p.z, 12, 1.3); }
+      if (sign) SIGNS[sign](m);
+      const f = at(3.5, 0, 9); return [f.x, f.z];
+    };
+    const bow = k => 2 * Math.sin(Math.PI * k / 3);                                          // the left row's gentle curve, world units out toward its lane
+    const leftFronts = [], rightFronts = [];
+    for (let k = 0; k < 4; k++) leftFronts.push(fstall(-53 + 7.6 * k + 1.41 * bow(k), -30.5 + 3.8 * k - 0.71 * bow(k), 1, k, [null, 'cane', null, 'pretzel'][k]));
+    [[14, -27], [26, -29.5], [38, -31]].forEach(([sx, sy], k) => rightFronts.push(fstall(sx, sy, 0, 4 + k, [null, 'mug', null][k])));
 
-    /* paths: in through the arch, round the merry-go-round, and out to each of the rides and the stalls */
-    const cFront = [cx + 11, cz + 11], cLeft = [cx - 6, cz + 14], cBack = [cx - 12, cz - 6], cRight = [cx + 14, cz - 4];
-    trodden([archOut, archIn, cFront], 6);
-    trodden([cFront, cLeft, leftFront], 5);
+    /* paths: over the crossing and in through the arch, along the right-hand lane to the merry-go-round, round it, down the left-hand
+       lane, and out to each of the rides */
+    const cFront = [cx + 10, cz + 10], cLeft = [cx - 4, cz + 14], cBack = [cx - 12, cz - 6], cRight = [cx + 14, cz - 4];
+    trodden([archIn, rightFronts[2], rightFronts[1], rightFronts[0], cFront], 6);
+    trodden([cFront, cLeft, leftFronts[3], leftFronts[2], leftFronts[1], leftFronts[0]], 5);
     trodden([cBack, [bigTopDoor[0] + 2, bigTopDoor[1] + 2]], 5);
     trodden([cRight, helterFoot], 4);
     trodden([cRight, [cRight[0] + 10, cRight[1] - 8], wheelFoot], 5);
-    trodden([archIn, rightFront], 5);
 
     const mesh = v.mesh(chunkMat);
     mesh.castShadow = true; mesh.receiveShadow = true;
     fg.add(mesh);
     const lampM = new THREE.InstancedMesh(wsBox, seaLampMat, lights.length);
     lights.forEach((m, i) => { lampM.setMatrixAt(i, m); lampM.setColorAt(i, DARK); });
-    const wheelM = new THREE.InstancedMesh(wsBox, seaLampMat, wheelB.length);
-    wheelB.forEach((m, i) => { wheelM.setMatrixAt(i, m); wheelM.setColorAt(i, DARK); });
+    const wheelM = new THREE.InstancedMesh(wsBox, seaLampMat, wheelB.length + gondolaL.length);   // the rim bulbs, then the gondolas' window bands: they go round together
+    [...wheelB, ...gondolaL].forEach((m, i) => { wheelM.setMatrixAt(i, m); wheelM.setColorAt(i, DARK); });
     const poolMesh = new THREE.InstancedMesh(windows.geometry, wsPoolMat, poolL.length);
     poolL.forEach((m, i) => { poolMesh.setMatrixAt(i, m); poolMesh.setColorAt(i, DARK); });
     const discMesh = new THREE.InstancedMesh(windows.geometry, fairDiscMat, discs.length);   // the soft disc, each with its own strength (same program as the pools)
@@ -1682,9 +1725,10 @@ export function buildVillage(world) {
     for (const m of [lampM, wheelM, poolMesh, discMesh]) m.frustumCulled = false;
     fg.add(lampM, wheelM, poolMesh, discMesh);
     const mk = (geo, list) => { const m = new THREE.InstancedMesh(geo, deerMat, list.length); list.forEach((x, i) => m.setMatrixAt(i, x)); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; fg.add(m); return m; };
-    const gondolas = FAIR_GEO.gondola.map((geo, i) => mk(geo, gondolaM[i])), horses = mk(FAIR_GEO.horse, horseM);
+    const gondolas = FAIR_GEO.gondola.map((geo, i) => mk(geo, gondolaM[i])), horses = FAIR_GEO.horse.map((geo, i) => mk(geo, horseM[i]));
     g.add(fg);
-    fair = { lampM, kinds, spillMesh: null, poolMesh, spillK: [], poolK, nSpill: 0, nPool: poolL.length, wheelBulbs: { mesh: wheelM, kinds: wheelK }, discs: { mesh: discMesh, k: discK }, gondolas, horses };
+    fair = { lampM, kinds, spillMesh: null, poolMesh, spillK: [], poolK, nSpill: 0, nPool: poolL.length, wheelBulbs: { mesh: wheelM, kinds: wheelK },
+      discs: { mesh: discMesh, k: discK }, gondolas, horses };
     g.userData.fair = true;
   }
 
@@ -2419,6 +2463,7 @@ export function buildVillage(world) {
           if (k === 0) col.copy(DARK).lerp(WARM, day);
           else if (k === 1) col.copy(GLASS).lerp(LAMP, lampOn);
           else if (k === 3) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn);
+          else if (k === 4) col.copy(DARK).lerp(WARM, 0.12 + 0.88 * lampOn);           // the merry-go-round's mirrors: dark by day, bright at night
           else if (k === 8) col.copy(GLASS).lerp(LAMP, lampOn).multiplyScalar(0.4);   // the tree foot's pot tops: a soft warm glow, well under the tree
           else if (k === 7) col.copy(WARM).multiplyScalar(0.62 + 0.12 * lampOn).lerp(FLARE, flare * 0.6);   // the lighthouse lantern, flaring as the beam comes round
           else if (k === 5) col.copy(DARK).lerp(WARM, 0.28 + 0.2 * lampOn);             // the station's lit inside, seen through its open end: quiet
@@ -2445,6 +2490,8 @@ export function buildVillage(world) {
       if (fair) { // the wheel's rim bulbs: their own mesh (round 2 turns them with the gondolas), the same twinkle as the fair's other bulbs
         const { mesh, kinds: wk } = fair.wheelBulbs;
         for (let i = 0; i < wk.length; i++) mesh.setColorAt(i, fairBulb(wk[i]));
+        col.copy(DARK).lerp(WARM, 0.72 + 0.28 * lampOn);                                // after them, the gondolas' window bands: warm like the village's windows
+        for (let i = wk.length; i < mesh.count; i++) mesh.setColorAt(i, col);
         mesh.instanceColor.needsUpdate = true;
         const dm = fair.discs.mesh, dk = fair.discs.k;
         for (let i = 0; i < dk.length; i++) dm.setColorAt(i, col.setScalar(Math.min(1, lampOn * 0.45 * dk[i])));

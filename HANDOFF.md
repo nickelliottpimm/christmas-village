@@ -1,47 +1,69 @@
-# Handoff: Christmas fair, round 1 (layout only, for your approval)
+# Handoff: Christmas fair, round 1b (layout fixes, for your approval)
 
-Branch: `claude/fair` (off `main` at `4a6a2ee`). **Not merged.** `main` and every other branch are untouched.
+Branch: `claude/fair`. **Not merged.** `main` and every other branch are untouched.
+
+Kept as approved: the wheel's angle, 8 spokes, the big top, the palette, clean ride roofs, and V for the overlay. These are now recorded as approved in SCOPE.md.
 
 ## What changed
-1. **A third journey: the Christmas fair.** It works like the workshop trip. The train leaves the village to the right, stops at the fair for 30 s, carries on round the loop and comes back into the village from the left. The fair is built in place of the workshop at the same stop. It has its own line: the workshop's line with a gentle dip of 18 round the stop, so the halt sits low (sy -40). That line is identical to the others wherever track is built before the trip is chosen.
-2. **Layout as briefed** (screen units from the stop view's centre, all inside the 4:3 safe area):
-   - **Halt** along the bottom: platform, nameboard, planks over the line, and an **arch of bulbs** (the way in), just right of the loco so a standing train never hides it.
-   - **Big top**, upper left: wide red and cream stripes on the walls and roof, a glowing doorway facing the camera with teal flaps, and one amber flag.
-   - **Helter-skelter**, upper middle: a teal and cream tower. The amber slide goes round it 2.2 times in bold 2-voxel steps and runs out toward the camera.
-   - **Ferris wheel**, upper right, about 46 tall on screen. It's in 3/4 view, face turned down-left toward the middle. It has two rims 9 deep, plum A-frames on both sides, 8 gondolas hung between the rims and 32 bulbs round the near rim.
-   - **Merry-go-round**, centre: plum and cream pointed roof and six chunky cream horses. At night it's the warmest thing in the scene: lit panels round the canopy edge, bulbs under the scallops, a glowing floor with the horses in silhouette, and a warm ring on the snow.
-   - **4 stalls** in two pairs, lower left and lower right, using the village's stall shape (now shared code). One is the **hot chocolate stall**, with a mug sign.
-   - Open snow everywhere, pines only past the corners, and a few trodden paths.
-3. **Look:** a soft dusk palette (plum, teal, amber, cream). Red is used only on the big top. The fair's bulbs (amber, cream, soft teal, soft rose) and lit panes stay on at day, dusk and night.
-4. **Built for round 2, nothing moves yet:**
-   - The wheel's frame is static. The gondolas are two instanced meshes (one per colour), each hung at its pivot on the rim, and the rim bulbs are their own instanced mesh.
-   - The carousel's base and roof are static. The six horses are one instanced mesh.
-5. **Schedule:** village, village, workshop, village, village, seaside, village, village, fair, then repeat. **G** (and a "G: fair" button) takes the fair next, like W. J now steps through workshop, seaside, fair.
-6. **Docs and tools:**
-   - SCOPE.md: a new "Christmas fair" section (layout, palette, 3/4 wheel, round plan, parked items) and the new timetable.
-   - CLAUDE.md: the G key, the V key and the new tool.
-   - New `tools/fair-shots.js`. `tools/track-check.js` and `tools/cycle-check.js` now cover the fair.
+1. **Merry-go-round: four big horses that read as horses.**
+   - Four horses instead of six. Each is 14 long and 15 tall, with:
+     - back legs down and front legs raised and bent;
+     - a 7 x 4 body;
+     - an arched neck up to a head with ears and a dropped muzzle;
+     - a mane, a falling tail and a plum saddle.
+   - The side cloth is gone: it broke the body's outline.
+   - Two coats in turn, cream and amber, so neighbouring horses don't merge.
+   - The front horse stands side-on to the camera, in the middle.
+   - The canopy is pulled in inside the base's edge and raised from 15 to 20, so nothing hangs over the horses.
+   - The column's mirror panels are dark by day, so the cream horse shows against them, and bright at night, so the horses show as dark silhouettes.
+2. **Helter-skelter: one continuous spiral.**
+   - The tower and slide are round now. A square spiral read as flat ledges in this view, because its left face runs almost level on screen.
+   - The slide is 3 wide and 3 deep, amber, with a raised plum outer edge. It falls steadily for 2 1/8 turns, from a dark doorway at the top left, past the front each lap, to a straight run-out at the ground.
+   - The tower has upright teal and cream stripes, so the slide's bands cross them.
+   - The gallery and steps are gone.
+   - Bulbs along the slide's edge trace the spiral at night.
+3. **Stalls: seven, a quarter bigger, in two curved lanes.**
+   - Four are lower left, facing right-down, curving up toward the merry-go-round. Three are lower right, lining the way in from the arch.
+   - **Seven, not eight:** a fourth on the right ran into the arch or under the wheel's feet, so I did 7 rather than shrink them, as the brief allowed.
+   - Each stall has snowy roofs, a warm lit counter and back, and 4 bulbs under a scalloped awning.
+   - Awnings vary between plum, teal, amber and cream, with no red.
+   - Three chunky signs: a candy cane (rose and cream), a pretzel, and the hot chocolate stall's mug.
+   - Trodden paths run along each lane to the merry-go-round.
+   - Nothing stands in front of the train.
+4. **Arch and crossing:**
+   - The arch moved right to +53 along the line. There is open snow between it and the merry-go-round, with the right lane in between.
+   - The brown square is gone. The crossing is now three boards in the paths' colours between the sleepers, with a trodden path to it from the platform's end and on through the arch.
+5. **Gondolas: bigger and lit.**
+   - Cabs are 7 x 6 x 7 (were 5 x 5 x 5) under a wider cream roof, plum and amber in turn.
+   - Each has a warm window band all round: soft by day, bright at night. All 8 read against the frame at night.
+   - The bands share the rim bulbs' mesh, so they cost no draw call, and they will travel with the gondolas in round 2.
+6. **Palette:** one new colour, `rose` (the candy cane's stripes).
+7. **SCOPE.md:** a new "Christmas fair, round 1b" section with the changes, the approvals above, the budget and the checks. The status line is updated.
 
 ## Checked
-- **Draw calls:** fair stop 38 (37 without the shadow pass), 228k triangles, by day and night. The village halt is 53 (39) and 505k, so the fair is under it.
-- **Programs and memory:** programs stay at 14 and point lights at 4. Heap is level over 6 trips of all three kinds (26.7 to 29.5 MB after each trip).
-- **track-check: pass** for all three kinds, over 9 trips at 8 window shapes. The loco is never off the drawn track, no track is drawn away from the line, there are no gaps, and no chunk is built in view (so no pop).
-- **cycle-check: pass.** 3 cycles (27 visits) ran in the right order with nothing stuck. Heap at each return to the village was 21.1 to 22.2 MB and levels off. W and G overrides are each taken next by key press.
-- **crt-check:** 0 pixels differ.
-- **Village unchanged:** pixel-identical to `main` by day and night, after the stall shape was shared.
+- **Draw calls:** the fair stop has 39 (38 without the shadow pass) and 240k triangles, by day and night. The village halt has 53 (39), so the fair is under it on both counts.
+  - Programs stay at 14 and point lights at 4.
+  - Heap after each trip: 27.4 to 28.8 MB.
+  - The slowest step while building the fair, off screen, is 102 ms in software GL, about the same as round 1.
+- **track-check: pass** for all three kinds, over 9 trips at 8 window shapes. No track is away from the line, nothing is built twice, and there are no gaps.
+- **crt-check:** 0 pixels differ at 1280x720 and 1920x1080.
+- **cycle-check: pass.** 3 cycles (27 visits, 3853 s simulated) ran in the right order, with no state stuck for longer than 64 s. Heap at each return to the village was 21.2 to 22.3 MB and levels off. The W and G overrides are each taken next.
+- **Readability, judged in the screenshots** (normal and CRT squeezed to 4:3, day, dusk and night):
+  - the front horse reads as a horse;
+  - the slide reads as one spiral from top to ground;
+  - all 8 gondolas show, as warm bands at night;
+  - the stalls read as two rows and touch neither the rides nor the train.
 - **Screenshots** in `handoff/` (old ones replaced):
   - Fair: day, dusk and night in normal and CRT (also squeezed to 4:3), plus a safe-area shot and one taken while arriving.
-  - Village: day, dusk and night in normal and CRT squeezed.
+  - Village: day, dusk and night in normal and CRT squeezed, unchanged from round 1.
 - No console errors in any run.
 
 ## Not checked
 - Real GPU, TV or phone; everything ran in software GL.
-- **Small hitch risk:** building the fair, off screen while the view glides, takes 92 to 117 ms in one step in software GL. The workshop's takes about 100 ms and the seaside's about 200, so it's the same kind of step as before. On real hardware it should be shorter; worth watching on the TV.
 - No real-time frame-rate run (`fps-check`) and no 6-hour soak with the fair in the cycle.
 
 ## Questions for you
-1. **Wheel:** is the 3/4 angle (face turned down-left, at 45 degrees) what you meant? Are 8 spokes per rim too busy?
-2. **Carousel:** do the horses read as horses at 1x? They're blocky cream shapes under the canopy. I can make them bigger or fewer-and-clearer in round 2, when they move.
-3. **Halt:** the arch stands on the far side of the line, just past the loco, with a plank crossing. Is that the right place, or do you want it nearer the middle?
-4. **Snow on the rides:** I left the big top, helter-skelter, wheel and carousel roofs clean (no snow) so the stripes read. The stalls keep their snowy roofs. Is that OK?
-5. The overlay key is V (O is the safe-area guide). Still fine?
+1. **Horses:** the front horse is side-on and reads well. The side ones are end-on (one head-first, one tail-first) and read less clearly. When they go round in round 2, each will pass through the side-on view. Is this good enough for the layout?
+2. **Seven stalls:** is 4 + 3 OK, or would you rather have 8 slightly smaller ones, or give up something on the right (move the arch further right, or move the wheel up)?
+3. **Signs:** candy cane, pretzel and mug. The pretzel is the hardest to read at 1x. Keep it, or swap it for a simpler shape (a star or a gift)?
+4. **Helter-skelter:** it is round now (it was square in round 1). Is that OK?

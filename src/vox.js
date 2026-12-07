@@ -82,5 +82,5 @@ export const C = {
   iron: 0x23232c, post: 0x3b3f50, red: 0xb5302f, gold: 0xe0a93a, carrot: 0xe0782f,
   sea: 0x35567f, sea2: 0x3e6490, shallow: 0x5b86a8, elfGreen: 0x2f8a4a, elfBlue: 0x3f6fd0, sack: 0x9a7a58, giftGreen: 0x2f7a4c, brick: 0xa4574a, barn: 0x6b625b, barn2: 0x574e49, barn3: 0x857a70,
   hutBlue: 0x4d6a86, hutBlue2: 0x3f5a73, hutRed: 0x8c4b43, hutRed2: 0x763f39, ochre: 0xb08d4c, ochre2: 0x967538, cliff: 0x6d655d, cliff2: 0x57514c, cliff3: 0x7e7469, surf: 0x93b4cb,
-  plum: 0x6e4468, plum2: 0x573452, teal: 0x2f706d, teal2: 0x255a5a, amber: 0xd99a40, amber2: 0xb57c30, cocoa: 0x5e3a2a, // the fair's soft dusk palette (red only on the big top)
+  plum: 0x6e4468, plum2: 0x573452, teal: 0x2f706d, teal2: 0x255a5a, amber: 0xd99a40, amber2: 0xb57c30, cocoa: 0x5e3a2a, rose: 0xc4607e, // the fair's soft dusk palette (red only on the big top)
 };
