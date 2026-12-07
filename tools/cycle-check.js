@@ -1,6 +1,6 @@
 // The automatic cycle: fast-forwards several full cycles of the schedule (VISITS in src/village.js) with no keys, and checks the visits come in
 // the scheduled order, nothing sticks, there are no errors, and the heap is level at every return to the village. Then a key override:
-// W (seaside) is taken next and the schedule carries on where it was.
+// W (seaside) and G (fair) are each taken next and the schedule carries on where it was.
 // usage (after npm run build): NODE_PATH=$(npm root -g) node tools/cycle-check.js . [cycles=3]
 const { chromium } = require('playwright');
 const path = require('path');
@@ -47,16 +47,21 @@ const path = require('path');
   console.log('order', okOrder ? 'OK' : 'WRONG', JSON.stringify(r.visits.slice(-VISITS.length * 2)));
   console.log('heap after the run:', await heap(), 'MB');
   console.log('errors:', JSON.stringify(errs));
-  // a key press (W here) takes that trip next, then the schedule carries on from where it was
-  const ov = await p.evaluate(() => {
-    const v = window.__village, idx = v.tripState().visitIdx, base = v.tripState().visitTotal;
-    const until = n => { for (let t = 0; t < 900; t += 1 / 30) { v.soak(1 / 30, 0); const s = v.tripState(); if (s.visitTotal >= base + n && !s.active && v.trainState().state === 'gap') return; } };
-    v.trip('seaside'); until(1); const taken = v.tripState().visits.slice(-1)[0], idxAfter = v.tripState().visitIdx;
-    until(2); const next = v.tripState().visits.slice(-1)[0];
-    return { idx, taken, idxAfter, next, expect: v.schedule()[idx] };
-  });
-  const okOv = ov.taken === 'seaside' && ov.idxAfter === ov.idx && ov.next === ov.expect;
-  console.log('override', okOv ? 'OK' : 'WRONG', JSON.stringify(ov));
+  // a key press (W, then G, as a viewer would press them) takes that trip next, then the schedule carries on from where it was
+  let okOv = true;
+  for (const [key, kind] of [['w', 'seaside'], ['g', 'fair']]) {
+    const idx = await p.evaluate(() => window.__village.tripState().visitIdx);
+    await p.keyboard.press(key);
+    const ov = await p.evaluate(idx => {
+      const v = window.__village, base = v.tripState().visitTotal;
+      const until = n => { for (let t = 0; t < 900; t += 1 / 30) { v.soak(1 / 30, 0); const s = v.tripState(); if (s.visitTotal >= base + n && !s.active && v.trainState().state === 'gap') return; } };
+      until(1); const taken = v.tripState().visits.slice(-1)[0], idxAfter = v.tripState().visitIdx;
+      until(2); const next = v.tripState().visits.slice(-1)[0];
+      return { idx, taken, idxAfter, next, expect: v.schedule()[idx] };
+    }, idx);
+    const ok = ov.taken === kind && ov.idxAfter === ov.idx && ov.next === ov.expect; okOv = okOv && ok;
+    console.log(`override ${key.toUpperCase()}`, ok ? 'OK' : 'WRONG', JSON.stringify(ov));
+  }
   console.log(okOrder && okOv && !errs.length && r.maxQuiet < 120 ? 'RESULT: pass' : 'RESULT: FAIL');
   await b.close();
 })();

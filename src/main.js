@@ -278,8 +278,9 @@ const actions = {
     scan.hidden = !scan.hidden;
     try { sessionStorage.setItem('scan', scan.hidden ? '0' : '1'); } catch (e) { /* storage blocked (a sandboxed frame): the choice just isn't kept */ }
   },
-  trip: () => { village.requestTrip(); }, // the next train out to the right takes a journey (workshop and seaside alternate)
+  trip: () => { village.requestTrip(); }, // the next train out to the right takes a journey (workshop, seaside and fair in turn)
   sea: () => { village.requestTrip('seaside'); }, // the next train out to the right goes to the seaside
+  fair: () => { village.requestTrip('fair'); }, // the next train out to the right goes to the Christmas fair
   crt: () => { // live: no reload, the time of day carries on; the address keeps it for the next reload
     crt = !crt;
     const u = new URL(location.href);
@@ -293,7 +294,7 @@ const actions = {
     else if (document.fullscreenEnabled) el.requestFullscreen?.().catch(() => {}); // an embedding page may not allow it: then F does nothing
   },
 };
-const keymap = { t: 'fast', n: 'jump', s: 'snow', b: 'bw', o: 'safe', v: 'scan', f: 'full', c: 'crt', j: 'trip', w: 'sea' };
+const keymap = { t: 'fast', n: 'jump', s: 'snow', b: 'bw', o: 'safe', v: 'scan', f: 'full', c: 'crt', j: 'trip', w: 'sea', g: 'fair' };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const a = keymap[e.key.toLowerCase()];
@@ -330,7 +331,7 @@ window.__village = {
   calm: on => { snow.visible = !on; village.calm(on); },
   drift: (on, x = 0, y = 0) => { driftOn = on; if (!on) { driftX = x; driftY = y; setFrustum(); } }, // hold still, or at an offset
   deer: (pose, dir) => village.setDeer(pose, dir),
-  trip: kind => village.requestTrip(kind), // 'seaside', 'workshop', or none: the next in turn
+  trip: kind => village.requestTrip(kind), // 'workshop', 'seaside', 'fair', or none: the next in turn
   beam: a => village.setBeam(a),           // test: hold the lighthouse beam at an angle (radians), or null to let it turn
   hideTrain: on => village.hideTrain(on),  // test: hide the train and its steam, to compare frames with and without it
   // test: put the view at X along the trip's line (hold still first), or count the woods' trees
