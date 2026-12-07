@@ -319,7 +319,7 @@ wake();
 
 // keep the screen on while it's running, where the browser allows it
 // (a frame embedded without permission for it just doesn't ask: no console noise)
-const canWake = () => { try { return document.permissionsPolicy ? document.permissionsPolicy.allowsFeature('screen-wake-lock') : true; } catch (e) { return false; } };
+const canWake = () => { try { const pp = document.permissionsPolicy || document.featurePolicy; return pp ? pp.allowsFeature('screen-wake-lock') : true; } catch (e) { return false; } };
 const keepAwake = () => { try { if (canWake()) navigator.wakeLock?.request('screen').catch(() => {}); } catch (e) { /* refused: carry on */ } };
 keepAwake();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
