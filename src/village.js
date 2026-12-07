@@ -41,26 +41,80 @@ const TRACK_LEFT = -24, TRACK_LOW = -42, TRACK_RIGHT = -22, TRACK_LOW_SX = 4;
 const trackSy = sx => sx < TRACK_LOW_SX ? TRACK_LEFT + (TRACK_LOW - TRACK_LEFT) * smooth(-100, TRACK_LOW_SX, sx)
   : TRACK_LOW + (TRACK_RIGHT - TRACK_LOW) * smooth(TRACK_LOW_SX, 100, sx);
 const HALT_A = TRACK_LOW_SX, CROSSING_A = -32, BRIDGE_A = 55; // screen x of the halt, the road crossing, the bridge
+// TRAVEL TEST: the line runs on to the right for a loop of TRIP_L screen units: woods, a placeholder scene with
+// a halt at TRIP_B, more woods, then the village again (at +TRIP_L), arriving from the left. Level in the woods;
+// it eases from the right-hand level (-22) to the left-hand level (-24) out of sight in the second woods.
+// THE SCHEDULE: what each pass of the train is, in order, round and round for ever. 'village' is an ordinary visit to the home village (the usual
+// train pass and halt, no journey); 'workshop' and 'seaside' take that journey. The first cycle after load starts at the top. Change it here.
+export const VISITS = ['village', 'village', 'workshop', 'village', 'village', 'seaside'];
+const TRIP_L = 1340, TRIP_B = 670;
+// Gentle S-curves through the woods so the train is rarely seen side-on: a sine of n half-waves between two level points,
+// windowed by sin^2 so the line leaves and joins level with no kink. Steepest slope = amp * 2 pi n / length (kept near 0.3,
+// the village's own S-curve). A different shape in each stretch: the first woods (1.5 waves, ending level at X 520 so the seaside's bend can start at 541 and the workshop's stop is level),
+// and the second woods (1 wave the other way, wider). Both trips share the first woods exactly: chunks are laid before the kind is chosen. The waves
+// start after the village's own track mesh (to X 170) and end before the village copy's (from X 1170), so every drawn piece meets the line.
+const wave = (X, X0, X1, amp, n) => X <= X0 || X >= X1 ? 0 : amp * Math.sin(2 * Math.PI * n * (X - X0) / (X1 - X0)) * Math.sin(Math.PI * (X - X0) / (X1 - X0)) ** 2;
+const WOODS_1 = X => wave(X, 180, 520, 10, 1.5), WOODS_2 = X => wave(X, 780, 1170, -15, 1);
+const tripSy = X => X <= 120 ? trackSy(X) : X >= TRIP_L - 120 ? trackSy(X - TRIP_L)
+  : TRACK_RIGHT + (TRACK_LEFT - TRACK_RIGHT) * smooth(900, 1100, X) + WOODS_1(X) + WOODS_2(X);
 // the centre line in the world, sampled every 1 unit of screen x, with arc length along it
 const Gf = (sx, sy) => { const v = sx / SXK, u = (-7 * CY - sy) / K; return [(u + v) / 2, (u - v) / 2]; };
-const TRACK_PTS = [], TRACK_S = [];
-for (let a = -340, len = 0; a <= 340; a++) {
-  const p = Gf(a, trackSy(a)), q = TRACK_PTS[TRACK_PTS.length - 1];
-  if (q) len += Math.hypot(p[0] - q[0], p[1] - q[1]);
-  TRACK_PTS.push(p); TRACK_S.push(len);
+
+/* SEASIDE (round 1): the second journey. Out and back on the same line: village, woods, coast, woods, village. The
+   line ends in a covered station on the shore. Everything there is placed from the view's centre at the stop
+   (screen x SEA_XC along the line, the loco's view while the train stands). The track runs level, then bends into
+   the station's straight, which lies along world -z (up and to the right on screen, the village's isometric angle):
+   the open end faces the arriving train at +z. SEA_OX, SEA_OZ is the open end's centre (whole units); the bend's
+   start is worked out from it so the line meets that point exactly. */
+const SEA_XC = 690;
+const [SEA_OX, SEA_OZ] = Gf(SEA_XC - 36, 6).map(Math.round);                     // the open end, about (-36, +6) from the view's centre
+const SEA_LS = 58;                                                                 // the station's length along the track
+const SEA_X1 = SXK * (SEA_OX - SEA_OZ), SEA_Y1 = -7 * CY - (SEA_OX + SEA_OZ) * K;  // screen position of the open end
+const SEA_XB = SEA_X1 - (SEA_Y1 + 22) * 4;                                         // the bend starts here (level -22, easing to slope 0.5)
+const seaSy = X => X <= SEA_XB ? tripSy(X) : X < SEA_X1 ? TRACK_RIGHT + 0.5 * (X - SEA_XB) ** 2 / (2 * (SEA_X1 - SEA_XB)) : SEA_Y1 + 0.5 * (X - SEA_X1);
+// the coast, in screen units from the view's centre: a stepped shore (bands of 12, jogs of 4), a rocky point with
+// the lighthouse, the sea beyond. Used by the ground, the woods (nothing in the water) and the scene.
+const seaStep = sy => 4 * Math.round((hash(Math.floor((sy + 90) / 12), 7) - 0.5) * 3);
+const rag = (a, b, sd) => hash(Math.floor(a / 6), Math.floor(b / 6), sd) - 0.5;   // blocky ragged edges, in bands of 6
+const coveK = sy => smooth(-58, -50, sy) * (1 - smooth(-14, -6, sy));          // the cove, lower right: the shore pulled in by 14
+const shoreRel = sy => (sy > 14 ? 41 : 30) + seaStep(sy) - 14 * coveK(sy);     // x of the shore; further out under the cliffs
+const onPoint = (rx, sy) => (rx < 74 && ((rx - 59) / 15) ** 2 + ((sy - 10) / 11) ** 2 < 1) || (rx < 59 && Math.abs(sy - 10) < 6);
+// the cliffs: a headland along the coast from sy ~24 up and off the top edge, and a spur on along the top for widescreen.
+// A low terrace on the landward sides, the high cap inside; the faces drop straight into the sea.
+const spurAt = (rx, sy) => rx > 38 && sy > 54 + 4 * rag(rx, 0, 44);
+const headAt = (rx, sy) => rx > 22 + 8 * rag(sy, 0, 42) && sy > 19 + 6 * rag(rx, 0, 41) && rx < shoreRel(sy) && !onPoint(rx, sy);
+const cliffAt = (rx, sy) => {
+  const sp = spurAt(rx, sy);
+  if (!sp && !headAt(rx, sy)) return 0;
+  const cap = sp ? sy > 60 + 4 * rag(rx, 0, 44) : rx > 28 + 8 * rag(sy, 0, 42) && sy > 25 + 6 * rag(rx, 0, 41), q = hash(Math.floor(rx / 4), Math.floor(sy / 4), 43);
+  return cap ? 12 + Math.floor(q * 3) : 6 + Math.floor(q * 2);
+};
+const inSea = (rx, sy) => rx > shoreRel(sy) && !onPoint(rx, sy) && !spurAt(rx, sy);
+
+function makeLine(syOf, xEnd) {
+  const pts = [], s = [];
+  for (let a = -340, len = 0; a <= xEnd; a++) {
+    const p = Gf(a, syOf(a)), q = pts[pts.length - 1];
+    if (q) len += Math.hypot(p[0] - q[0], p[1] - q[1]);
+    pts.push(p); s.push(len);
+  }
+  return { pts, s, len: s[s.length - 1] };
 }
-const TRACK_LEN = TRACK_S[TRACK_S.length - 1];
-const sAt = a => TRACK_S[Math.round(a) + 340]; // arc length at screen x a
+const LINES = { workshop: makeLine(tripSy, TRIP_L + 340), seaside: makeLine(seaSy, SEA_XC + 120) };
+let LINE = LINES.workshop; // the line in use: the workshop's loop, or the seaside's out-and-back (same up to screen x ~600)
+const sAt = a => LINE.s[Math.round(a) + 340]; // arc length at screen x a
+const arcAt = (line, X) => { const i = Math.floor(X) + 340; return line.s[i] + (line.s[i + 1] - line.s[i]) * (X - Math.floor(X)); };
 // position and heading at arc length s, offset c across the track (+ toward the camera)
 function trackFrame(s, c = 0) {
-  s = Math.min(TRACK_LEN, Math.max(0, s));
+  const TRACK_S = LINE.s, TRACK_PTS = LINE.pts;
+  s = Math.min(LINE.len, Math.max(0, s));
   let lo = 0, hi = TRACK_S.length - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (TRACK_S[m] <= s) lo = m; else hi = m; }
   const [ax, az] = TRACK_PTS[lo], [bx, bz] = TRACK_PTS[hi], f = (s - TRACK_S[lo]) / (TRACK_S[hi] - TRACK_S[lo] || 1);
   const l = Math.hypot(bx - ax, bz - az), tx = (bx - ax) / l, tz = (bz - az) / l; // tangent; across is (-tz, tx)
-  return { x: ax + (bx - ax) * f - tz * c, z: az + (bz - az) * f + tx * c, angle: Math.atan2(-tz, tx) };
+  return { x: ax + (bx - ax) * f - tz * c, z: az + (bz - az) * f + tx * c, angle: Math.atan2(-tz, tx), X: lo - 340 + f };
 }
-const TRACK_LINE = TRACK_PTS.filter((_, i) => i % 6 === 0); // coarse, for distance tests
+const TRACK_LINE = LINES.workshop.pts.slice(0, 681).filter((_, i) => i % 6 === 0); // the village's part, coarse, for distance tests
 const nearTrack = (x, z, m) => segDist(x, z, TRACK_LINE) < m;
 
 const DARK = new THREE.Color(0x27344d), GLASS = new THREE.Color(0x8792ab), WARM = new THREE.Color(0xffb44a), LAMP = new THREE.Color(0xffd27a);
@@ -89,14 +143,20 @@ function segDist(px, pz, pts) {
 }
 
 // stepped glow textures (hard edged, no real light needed). shape: 'disc' round pool;
-// 'spill' half-disc whose bright edge sits against a wall (last row); 'wall' bright at the top, fading down
+// 'spill' half-disc whose bright edge sits against a wall (last row); 'wall' bright at the top, fading down;
+// 'discSoft', 'poolSoft', 'wallSoft': the same three, fading to nothing at every edge (the workshop's)
 function glowTexture(shape) {
   const n = 16, data = new Uint8Array(n * n * 4);
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
     const d = shape === 'disc' ? Math.hypot(x - 7.5, y - 7.5) / 8
       : shape === 'spill' ? Math.hypot((x - 7.5) / 8, (n - 0.5 - y) / n)
+      : shape === 'discSoft' ? Math.hypot(x - 7.5, y - 7.5) / 7.5
+      : shape === 'poolSoft' ? Math.hypot((x - 7.5) / 7.5, (n - 0.5 - y) / (n - 1))
+      : shape === 'wallSoft' ? Math.hypot((x - 7.5) / 7.5, (n - 0.5 - y) / n * 0.95)
       : (n - 0.5 - y) / n * 0.95 + Math.abs(x - 7.5) / 40;
-    const a = d < 0.45 ? 1 : d < 0.75 ? 0.55 : d < 1 ? 0.25 : 0;
+    // the soft shapes reach nothing at their outer rows and columns, so no plane shows a straight cut edge
+    const a = shape.endsWith('Soft') ? (d < 0.4 ? 1 : d < 0.62 ? 0.7 : d < 0.82 ? 0.4 : d < 1 ? 0.18 : 0)
+      : d < 0.45 ? 1 : d < 0.75 ? 0.55 : d < 1 ? 0.25 : 0;
     data.set([255, 168, 70, Math.round(a * 255)], (y * n + x) * 4);
   }
   const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
@@ -105,6 +165,27 @@ function glowTexture(shape) {
   tex.needsUpdate = true;
   return tex;
 }
+
+// the lighthouse beam: a soft wedge lying flat at the lantern's height. Along its length (texture x, 0 at the lantern):
+// narrow at the lantern, widening, fading to nothing at the far end; across it, soft edges. Linear filtering, no hard edge anywhere.
+function beamTexture() {
+  const W = 128, H = 64, data = new Uint8Array(W * H * 4), ss = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+  for (let iy = 0; iy < H; iy++) for (let ix = 0; ix < W; ix++) {
+    const u = (ix + 0.5) / W, vv = (iy + 0.5) / H, hw = 0.03 + 0.47 * u, d = Math.abs(vv - 0.5) / hw;
+    const a = (1 - ss(0.3, 1, d)) * Math.pow(1 - u, 1.3) * ss(0, 0.05, u) * (0.6 + 0.4 * (1 - Math.min(1, d)));
+    data.set([255, 232, 170, Math.round(a * 255)], (iy * W + ix) * 4);
+  }
+  const tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+  tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
+  return tex;
+}
+const BEAM_TURN = 12, BEAM_L = 70, BEAM_W = 42; // seconds a turn; the wedge's length and its width at the far end (voxels)
+// off by day, faint at dusk, full at night, easing out through the dawn (the lamps come on at t 0.73)
+const beamLevel = t => t > 0.5 ? 0.25 * smooth(0.70, 0.73, t) + 0.75 * smooth(0.76, 0.86, t)
+  : 0.75 * (1 - smooth(0.14, 0.24, t)) + 0.25 * (1 - smooth(0.27, 0.30, t));
+const FACE_CAM = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(0.6124, 0.5, 0.6124), new THREE.Vector3(), new THREE.Vector3(0, 1, 0))); // a plane that faces the camera
+const FLARE = new THREE.Color(0xfff0c8);
 
 // one draw call for many copies; per-copy colour; matrices fixed after build
 function instanced(geo, mat, mats) {
@@ -125,22 +206,123 @@ function colorBox(w, h, d, color, matrix) {
   return g.applyMatrix4(matrix);
 }
 
-// forest tree shapes: trunk and stepped tiers with snow caps, built from a handful of boxes (few triangles)
+// Pine snow is patches, not a ring. Each tier's snow sits on its top ring (cells 1 wide, 1 high), broken into runs of
+// 2-5 cells (never thinner than 2 units). Every patch carries (r, cover, tier) in the attribute aSnow; the tree
+// material hides a patch (collapses it to the instance origin) unless fract(r + seed) < cover * factor, where the seed
+// comes from the instance's position, so the same trees get the same snow on every load. Cover is higher near the
+// top; the factor is drawn per tree and tier, so some tiers come out nearly bare; r is drawn per patch, so the two
+// visible sides never mirror. No two patches overlap or share a plane; each patch's faces are top and three sides
+// (no bottom, no face turned to the tree), which keeps the triangle count down.
+const tagSnow = (g, r = -1, cover = 0, tier = 0) => {
+  const n = g.attributes.position.count, a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) a.set([r, cover, tier], i * 3);
+  g.setAttribute('aSnow', new THREE.BufferAttribute(a, 3));
+  return g;
+};
+const dropFaces = (g, faces) => { // BoxGeometry faces in order: +x, -x, +y, -y, +z, -z (6 indices each)
+  const idx = g.index.array, keep = [];
+  for (let f = 0; f < 6; f++) if (!faces.includes(f)) for (let i = 0; i < 6; i++) keep.push(idx[f * 6 + i]);
+  g.setIndex(keep);
+  return g;
+};
 function treeGeometry(tiers) {
   const parts = [], M = new THREE.Matrix4();
-  parts.push(colorBox(2, 3, 2, C.trunk, M.makeTranslation(0, 1.5, 0)));
+  parts.push(tagSnow(colorBox(2, 3, 2, C.trunk, M.makeTranslation(0, 1.5, 0))));
   let y = 3;
   for (let k = tiers; k >= 1; k--) {
     const w = 2 * k + 1;
-    parts.push(colorBox(w, 3, w, k % 2 ? C.pine : C.pine2, M.makeTranslation(0, y + 1.5, 0)));
-    parts.push(colorBox(Math.max(1, w - 2), 1, Math.max(1, w - 2), k === 1 ? C.snow : C.snow2, M.makeTranslation(0, y + 3.5, 0)));
+    parts.push(tagSnow(colorBox(w, 3, w, k % 2 ? C.pine : C.pine2, M.makeTranslation(0, y + 1.5, 0))));
+    if (k === 1) parts.push(tagSnow(colorBox(1, 1, 1, C.snow, M.makeTranslation(0, y + 3.5, 0)))); // the top: always snow
+    else {
+      const cover = 0.35 + 0.5 * (1 - (k - 1) / (tiers - 1));
+      // ring cells: x sides run over z in [-k, k) (corners included); z sides over x in [-k+1, k-1)
+      for (let side = 0; side < 4; side++) {
+        const onX = side < 2, sign = side % 2 ? -1 : 1, n = onX ? 2 * k : 2 * k - 2, start = onX ? -k : -k + 1;
+        let at = 0, run = 0;
+        while (at < n) {
+          let len = 2 + Math.floor(hash(tiers * 16 + k, side * 8 + run, 91) * 3); // 2..4
+          if (n - at - len === 1) len++;
+          if (at + len > n) len = n - at;
+          const r = hash(tiers * 16 + k, side * 8 + run, 92), a = start + at, o = sign > 0 ? k - 1 : -k;
+          const g = onX ? colorBox(1, 1, len, C.snow2, M.makeTranslation(o + 0.5, y + 3.5, a + len / 2))
+                        : colorBox(len, 1, 1, C.snow2, M.makeTranslation(a + len / 2, y + 3.5, o + 0.5));
+          dropFaces(g, [3, onX ? (sign > 0 ? 1 : 0) : (sign > 0 ? 5 : 4)]);
+          parts.push(tagSnow(g, r, cover, k));
+          at += len; run++;
+        }
+      }
+    }
     y += 3;
+  }
+  return mergeGeometries(parts);
+}
+// the tree material: hides snow patches as described above (instanced meshes only)
+function pineSnowMaterial() {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true });
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aSnow;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+if (aSnow.x >= 0.0) {
+  float seed = fract(instanceMatrix[3].x * 0.7548776662 + instanceMatrix[3].z * 0.5698402910);
+  float tj = fract(seed * 91.7 * (aSnow.z + 1.3) + aSnow.z * 0.371);
+  float fac = tj < 0.22 ? 0.2 : 0.65 + 0.7 * tj;
+  if (fract(aSnow.x + seed * 7.31) >= aSnow.y * fac) transformed = vec3(0.0);
+}
+#endif`);
+  };
+  m.customProgramCacheKey = () => 'pine-snow-patches';
+  return m;
+}
+// dead trees: dark trunk (2x2) with a few long, slim, forked limbs that climb up and out. No snow. A limb is a clean staircase: each step
+// is one voxel thick and one voxel tall (2 x 2 only for the first step off the trunk), 'adv' voxels further out and one higher than the
+// last, and overlaps it by exactly one voxel along the limb, so each step shares a face with the next: solid, with no bulges, jogs or gaps.
+// adv 2 is a shallow limb, adv 1 a steep one. A fork leaves the top of a step across the limb (toward or away from the camera), a clear
+// 90 degrees to it, and climbs as a thin staircase of its own. Few limbs, well apart, so the crown reads as branching, not as a mass.
+function deadGeometry(kind) {
+  const parts = [], M = new THREE.Matrix4(), D = C.deadwood, D2 = C.deadwood2;
+  const box = (w, h, d, x, y, z = 0, c = D) => parts.push(tagSnow(colorBox(w, h, d, c, M.makeTranslation(x, y + h / 2, z))));
+  // one block: along `axis` from lo to hi, up from y by h, across from p0 by t
+  const seg = (axis, lo, hi, y, h, p0, t) => axis === 'x' ? box(hi - lo, h, t, (lo + hi) / 2, y, p0 + t / 2) : box(t, h, hi - lo, p0 + t / 2, y, (lo + hi) / 2);
+  // axis 'x' or 'z', dir +1/-1, d0 the first step's reach from the trunk's face, y0 its base; fork = [step, steps, side +1/-1]
+  const limb = (axis, dir, d0, y0, n, steep = false, fork = null) => {
+    const adv = steep ? 1 : 2, cross = axis === 'x' ? 'z' : 'x';
+    for (let i = 0; i < n; i++) {
+      const lo = i === 0 ? 0 : d0 + adv * i - 1, hi = d0 + adv * (i + 1), y = y0 + i, big = i === 0;
+      seg(axis, dir > 0 ? lo : -hi, dir > 0 ? hi : -lo, y, big ? 2 : 1, big ? -1 : 0, big ? 2 : 1);
+      if (fork && fork[0] === i) {
+        const [, m, side] = fork, p0 = dir > 0 ? lo + 1 : -(lo + 2);
+        for (let j = 0; j < m; j++) {
+          const flo = j === 0 ? 0 : 2 * j - 1, fhi = 2 * (j + 1);
+          seg(cross, side > 0 ? flo : 1 - fhi, side > 0 ? fhi : 1 - flo, y + 1 + j, 1, p0, 1);
+        }
+      }
+    }
+  };
+  const stem = (h, c = D2, x = 0) => box(2, h, 2, x, 0, 0, c);
+  if (kind === 0) {            // tall, bare spruce: four limbs, one fork
+    stem(16); box(1, 6, 1, 0, 16);
+    limb('x', 1, 1, 6, 4, false, [2, 2, 1]); limb('z', -1, 1, 9, 3); limb('x', -1, 1, 12, 4); limb('z', 1, 1, 15, 2); limb('x', 1, 1, 18, 2);
+  } else if (kind === 1) {     // medium, a jog in the trunk, a broken top
+    stem(8); box(2, 5, 2, 0.5, 8, 0, D2); box(1, 2, 1, 1, 13);
+    limb('x', -1, 1, 5, 4, false, [2, 2, -1]); limb('x', 1, 1, 9, 3, true); limb('z', 1, 1, 11, 2);
+  } else if (kind === 2) {     // short, the trunk forks in two at once, one fork longer
+    stem(5);
+    limb('x', -1, 1, 5, 4, true); limb('x', 1, 1, 5, 3, false, [1, 2, 1]);
+  } else {                     // tallest and slimmest: a few limbs, a Y at the crown
+    stem(20); box(1, 6, 1, 0, 20);
+    limb('x', 1, 1, 9, 4, false, [2, 2, 1]); limb('z', -1, 1, 13, 3); limb('x', -1, 1, 16, 3);
+    limb('x', 1, 1, 20, 3, true); limb('x', -1, 1, 21, 3, true);
   }
   return mergeGeometries(parts);
 }
 const TREE_TIERS = [3, 4, 5, 6], TREE_H = TREE_TIERS.map(t => 4 + 3 * t); // shapes and their heights
 
 export function buildVillage(world) {
+  // world: the root, slid sideways to follow a trip. village: everything of the village (moved ahead by TRIP_L
+  // while out of sight, for the arrival). travel: the train, smoke, and the trip's chunks and ground.
+  const village = new THREE.Group(), travel = new THREE.Group();
+  world.add(village, travel);
   const stat = new Vox(); // static voxel scenery except the ground and the market tree
   const winM = [], spillM = [], poolM = [], fairyM = [], fairyD = [], bulbM = [], lampPoolM = [], chimneys = [], houses = [];
   const glowM = [], glowKind = []; // flat lit faces: 0 clock face, 1 belfry, 2 stable back wall
@@ -155,7 +337,7 @@ export function buildVillage(world) {
   const groundGlow = (p, w, d, y = 0) => lampPoolM.push(new THREE.Matrix4().compose(V.set(p.x, y + 0.07, p.z), Q.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), S.set(w, d, 1)));
   const realLight = (p, power, dist) => {
     const l = new THREE.PointLight(0xffa04a, 0, dist, 1.4);
-    l.position.copy(p); l.userData.power = power; world.add(l); lampLights.push(l);
+    l.position.copy(p); l.userData.power = power; village.add(l); lampLights.push(l);
   };
 
   /* ---------- places, from screen positions ---------- */
@@ -203,12 +385,12 @@ export function buildVillage(world) {
   const groundMesh = ground.mesh(undefined, { ao: 0.04, lift: 3 }); // steps shade almost like flat snow
   groundMesh.scale.set(CS, 1, CS);
   groundMesh.castShadow = false;
-  world.add(groundMesh);
+  village.add(groundMesh);
   const groundY = (x, z) => (top.get(key(Math.floor(x / CS), Math.floor(z / CS))) ?? -1) + 1;
   const blocked = (x, z, m = 0) => segDist(x, z, ROAD) < 4 + m || segDist(x, z, STREAM) < 6 + m || nearTrack(x, z, 5 + m);
 
   /* ---------- trees: thinner forest with a ragged edge, a few across the top; 4 reused shapes ---------- */
-  const tree = (x, z, shape) => treeM[shape].push(new THREE.Matrix4().makeTranslation(x, groundY(x, z), z));
+  const tree = (x, z, shape) => treeM[shape].push(new THREE.Matrix4().makeRotationY(Math.floor(hash(Math.floor(x * 8), Math.floor(z * 8), 48) * 4) * Math.PI / 2).setPosition(x, groundY(x, z), z)); // turned in 90 degree steps by position
   // keep-clear windows in screen units: [sx, sy, half width, below, above]. Trees in front (below) would hide
   // the feature, so the window reaches further down than up.
   const openings = [[...CABIN, 15, 24, 8], ...DEER.map(([sx, sy]) => [sx, sy, 7, 22, 4])];
@@ -271,7 +453,7 @@ export function buildVillage(world) {
     const mesh = v.mesh(mat);
     mesh.matrixAutoUpdate = false;
     mesh.matrix.copy(g);
-    world.add(mesh);
+    village.add(mesh);
 
     // windows; at night each front window lights the wall below it and the snow in front, joined up
     const wy = wallH - 6, first = winM.length;
@@ -365,7 +547,7 @@ export function buildVillage(world) {
   }
 
   /* ---------- Christmas market: big lit tree (its own mesh, so it can glow), 4 stalls, corner lamps ---------- */
-  let treeMat;
+  let treeMat, TREE;
   {
     const tv = new Vox(), rim = new Map(); // tier -> exposed rim cells the camera sees
     tv.box(PX - 1, 0, PZ - 1, PX, 2, PZ, C.trunk);
@@ -390,6 +572,7 @@ export function buildVillage(world) {
     // bulbs spread evenly round each tier's rim (in angle order), every 2nd cell on the wide lower tiers,
     // sparser higher up; each sits clear of its neighbours so it reads on its own against the dark green
     let n = 0;
+    const f0 = fairyM.length;
     for (const [k, cells] of rim) {
       const every = k >= 3 ? 2 : 3;
       cells.sort((a, b) => a[3] - b[3]).forEach(([x, yy, z], i) => {
@@ -401,7 +584,9 @@ export function buildVillage(world) {
     bulbM.push(new THREE.Matrix4().makeTranslation(PX, y + 1, PZ)); // star
     treeMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: new THREE.Color(0x000000) });
     const m = tv.mesh(treeMat);
-    world.add(m);
+    village.add(m);
+    // what the workshop's copy shares: the needles' geometry and material, the bulbs' positions and phases, the star's height
+    TREE = { px: PX, pz: PZ, geo: m.geometry, mat: treeMat, fairy: fairyM.slice(f0), fairyD: fairyD.slice(f0), starY: y + 1 };
     // no glow pool at its foot; its real light stands out in the square, so it lights the cobbles, not the needles
     realLight(new THREE.Vector3(PX + 9, 10, PZ + 9), 55, 22);
 
@@ -507,7 +692,7 @@ export function buildVillage(world) {
   { const [x, z] = G(30, 14); fence(x, z, 22, true); }   // field below the farmhouse, behind the stable
   { const [x, z] = G(30, 14); fence(x, z, 16, false); }
 
-  world.add(stat.mesh());
+  village.add(stat.mesh());
 
   /* ---------- railway: bed, bridge, halt, crossing (one merged mesh) + sleepers (instanced), all along the curve ---------- */
   const HALT_S = sAt(HALT_A), BRIDGE_S = sAt(BRIDGE_A), CROSS_S = sAt(CROSSING_A);
@@ -522,8 +707,11 @@ export function buildVillage(world) {
     for (let s = s0; s < s1; s += step) out.push(part(s + step / 2, c, y, step + 0.4, h, d, color));
     return out;
   };
+  // The village's own bed and sleepers run 340 units left of the centre, well past any screen at home. When the village stands again at the end of the workshop's loop
+  // that left end lies over the chunks' track (a different line there): so it is drawn apart, and only while the village stands at home. (Round 3: the extra track in wide views.)
+  const LEFT_S = sAt(-170), BED = strip(0, sAt(340), 0, 0.2, 0.4, 7, C.ballast), LEFT_N = BED.filter((_, i) => 3 * i + 1.5 < LEFT_S).length;
   const trackParts = [
-    ...strip(0, TRACK_LEN, 0, 0.2, 0.4, 7, C.ballast),                           // bed, edge to edge and beyond
+    ...BED.slice(LEFT_N),                                                     // bed, edge to edge and beyond (the trip's part is built in chunks); its left end is a mesh of its own (see leftBed)
     // bridge over the stream: stone abutments down to the ice, two deep iron girders, uprights on the near one
     part(BRIDGE_S - 7.5, 0, -1.4, 4, 3.2, 11, C.stone2), part(BRIDGE_S + 7.5, 0, -1.4, 4, 3.2, 11, C.stone2),
     part(BRIDGE_S - 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone), part(BRIDGE_S + 7.5, 0, 0.3, 4.6, 0.6, 11.6, C.stone),
@@ -544,23 +732,32 @@ export function buildVillage(world) {
   ];
   const trackMesh = new THREE.Mesh(mergeGeometries(trackParts), new THREE.MeshLambertMaterial({ vertexColors: true }));
   trackMesh.receiveShadow = true; trackMesh.castShadow = true;
-  world.add(trackMesh);
-  { const f = trackFrame(HALT_S + 20, 7.2); lamp(Math.round(f.x), Math.round(f.z), false); } // platform lamp, by the shelter
-  const sleeperM = [];
-  for (let s = 2; s < TRACK_LEN; s += 4) if (Math.abs(s - CROSS_S) > 4) {
+  village.add(trackMesh);
+  // The left end of the bed and sleepers (one mesh, built below) shows only while the village stands at home; at the loop's end it would lie over the chunks' track.
+  // Called wherever the village's visibility changes.
+  function bedEnds() { leftBed.visible = trip.villageShown && trip.villageX === 0; }
+  const leftParts = BED.slice(0, LEFT_N);   // and, below, the sleepers that stand on it, as boxes of the same colour
+  const sleeperM = [], leftSleepers = [];
+
+  for (let s = 2; s < sAt(340); s += 4) if (Math.abs(s - CROSS_S) > 4) {
     const f = trackFrame(s);
-    sleeperM.push(new THREE.Matrix4().compose(V.set(f.x, 0.5, f.z), Q.setFromAxisAngle(UP, f.angle), S.set(1, 1, 1)));
+    (s < LEFT_S ? leftSleepers : sleeperM).push(new THREE.Matrix4().compose(V.set(f.x, 0.5, f.z), Q.setFromAxisAngle(UP, f.angle), S.set(1, 1, 1)));
   }
   const sleepers = instanced(colorBox(2, 0.4, 6, 0xffffff, new THREE.Matrix4()), new THREE.MeshLambertMaterial({ color: C.timber }), sleeperM);
   sleepers.instanceColor = null; sleepers.receiveShadow = true;
-  world.add(sleepers);
+  village.add(sleepers);
+  for (const m of leftSleepers) leftParts.push(colorBox(2, 0.4, 6, C.timber, m));
+  const leftBed = new THREE.Mesh(mergeGeometries(leftParts), trackMesh.material);
+  leftBed.receiveShadow = true; leftBed.castShadow = true; leftBed.userData.bedEnd = true; village.add(leftBed);
 
   /* ---------- forest meshes ---------- */
-  const treeShapeMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const treeShapeMat = pineSnowMaterial();
+  const TREE_GEO = TREE_TIERS.map(t => treeGeometry(t));
+  const DEAD_GEO = [0, 1, 2, 3].map(k => deadGeometry(k));
   TREE_TIERS.forEach((tiers, s) => {
-    const m = instanced(treeGeometry(tiers), treeShapeMat, treeM[s]);
+    const m = instanced(TREE_GEO[s], treeShapeMat, treeM[s]);
     m.instanceColor = null; m.castShadow = m.receiveShadow = true;
-    world.add(m);
+    village.add(m);
   });
 
   /* ---------- deer: instanced pose parts and their behaviour ---------- */
@@ -570,14 +767,15 @@ export function buildVillage(world) {
   for (const k in DEER_GEO) {
     const m = new THREE.InstancedMesh(DEER_GEO[k], deerMat, DEER_N);
     m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; // moving: no cast shadow (shadows redraw at 2 Hz)
-    world.add(m); deerMesh[k] = m;
+    village.add(m); deerMesh[k] = m;
   }
   const herd = DEER.map(([sx, sy, rot, opt], i) => {
     const [x, z] = G(sx, sy);
     return { hx: x, hz: z, hdir: rot, x, z, dir: rot, stag: !!opt.stag, state: ['graze', 'up', 'look'][i % 3], t: 1.5 + i * 1.3,
       look: 0, walkLeft: 0, legT: 0, forced: false };
   });
-  const ZERO = new THREE.Matrix4().makeScale(0, 0, 0), dM = new THREE.Matrix4(), hM = new THREE.Matrix4(), pM = new THREE.Matrix4();
+  const ZERO = new THREE.Matrix4().makeScale(0, 0, 0), dM = new THREE.Matrix4(), hM = new THREE.Matrix4(), pM = new THREE.Matrix4(), aM = new THREE.Matrix4();
+  const ANT_C = new THREE.Vector3(4, 10.5, 0); // the antlers' middle in the deer parts' frame (the turn about it keeps the bar square to the body)
   const dQ = new THREE.Quaternion(), dV = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1), PIVOT = new THREE.Vector3(2.5, 6, 0);
   const STEP = [[1, 0], [0, -1], [-1, 0], [0, 1]]; // world step for facing 0..3 (+x, -z, -x, +z)
   const LOOK = [0.75, 0, -0.75, 0];                  // head turn while looking round: left, ahead, right, ahead
@@ -623,7 +821,9 @@ export function buildVillage(world) {
         .multiply(pM.makeTranslation(-PIVOT.x, -PIVOT.y, -PIVOT.z));
       deerMesh.up.setMatrixAt(i, head === 'up' ? hM : ZERO);
       deerMesh.down.setMatrixAt(i, head === 'down' ? dM : ZERO);
-      deerMesh.antUp.setMatrixAt(i, d.stag && head === 'up' ? hM : ZERO);
+      // the antlers go with the head but keep the body's heading: turned with the head, at a turn of about 45 degrees the pair lines up along the view and reads as one horn
+      aM.copy(hM).multiply(pM.makeTranslation(ANT_C.x, ANT_C.y, ANT_C.z)).multiply(pM.makeRotationY(-d.look)).multiply(pM.makeTranslation(-ANT_C.x, -ANT_C.y, -ANT_C.z));
+      deerMesh.antUp.setMatrixAt(i, d.stag && head === 'up' ? aM : ZERO);
       deerMesh.antDown.setMatrixAt(i, d.stag && head === 'down' ? dM : ZERO);
     }
     for (const k in deerMesh) deerMesh[k].instanceMatrix.needsUpdate = true;
@@ -636,6 +836,9 @@ export function buildVillage(world) {
   const spills = instanced(new THREE.PlaneGeometry(1, 1), additive(glowTexture('wall')), spillM);
   const pools = instanced(new THREE.PlaneGeometry(1, 1), additive(glowTexture('spill')), poolM);
   const lampPoolMat = additive(glowTexture('disc'));
+  // the workshop's glows: same material kind (so no new program), soft-edged textures
+  const wsSpillMat = additive(glowTexture('wallSoft')), wsPoolMat = additive(glowTexture('poolSoft')), wsDiscMat = additive(glowTexture('discSoft'));
+  const beamMat = additive(beamTexture()), haloMat = additive(wsDiscMat.map);   // the same material kind as the other glows (map, instanced, per-copy colour): no new program
   const lampPools = instanced(new THREE.PlaneGeometry(1, 1), lampPoolMat, lampPoolM);
   lampPools.instanceColor = null;
   const fairy = instanced(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), fairyM);
@@ -643,7 +846,7 @@ export function buildVillage(world) {
   const bulbs = instanced(new THREE.BoxGeometry(2, 2, 2), bulbMat, bulbM);
   bulbs.instanceColor = null;
   const glows = instanced(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial(), glowM);
-  for (const m of [windows, spills, pools, lampPools, fairy, bulbs, glows]) world.add(m);
+  for (const m of [windows, spills, pools, lampPools, fairy, bulbs, glows]) village.add(m);
   const winLevel = new Float32Array(winM.length), winDelay = winLevel.map((_, i) => (i * 0.618) % 1);
 
   /* ---------- steam train ---------- */
@@ -680,18 +883,31 @@ export function buildVillage(world) {
   const trainParts = [locoMesh, locoGlassMesh, carMesh, carGlassMesh];
   for (const m of trainParts) {
     m.castShadow = false; m.receiveShadow = true; m.frustumCulled = false; m.matrixAutoUpdate = false;
-    world.add(m);
+    travel.add(m);
   }
   // timetable: arrive from off screen, stop at the halt, leave, quiet gap; sometimes the other way
   // train.a is the loco's arc length along the line; the carriages sit at their own arc lengths, so each one
   // follows the curve. Off screen means past screen x +-170 (beyond even a 21:9 picture).
-  const MAXV = 12, ACC = 2.5, DWELL = 9, OFFS = [0, -12, -23, -34];
+  const MAXV = 12, ACC = 2.5, DWELL = 9, DWELL_TRIP = 25, OFFS = [0, -12, -23, -34];
   const S_LEFT = sAt(-170), S_RIGHT = sAt(170), entry = dir => (dir > 0 ? S_LEFT - 10 : S_RIGHT + 10);
-  const train = { state: 'gap', timer: 4, dir: 1, a: S_LEFT, v: 0 };
+  let visitIdx = 0; const visitLog = []; let visitTotal = 0; // where the schedule (VISITS) has got to; the last 64 visits taken, for the tests
+  const train = { state: 'gap', timer: 4, dir: 1, a: S_LEFT, v: 0, stops: [], dwell: [], turn: [], inside: false, visit: 'village' };
+  // a trip: from the village halt, stop at the placeholder halt, then at the village halt again one loop on
+  // dwell: the workshop 30 s; the village halt 25 s after a journey (and 25 s before one, below)
+  const TRIP_STOPS = [sAt(TRIP_B) + 17, sAt(TRIP_L + HALT_A) + 17], TRIP_DWELL = [30, DWELL_TRIP], TRIP_DS = sAt(TRIP_L + HALT_A) - sAt(HALT_A);
+  // kind: 'workshop' (the loop) or 'seaside' (out and back). Rightward departures alternate; the first after load is the
+  // workshop. A trip asked for by key (wantKind) takes that kind; alternation then goes on from the last kind taken.
+  const trip = { active: false, want: false, wantKind: null, kind: null, last: 'seaside', camX: 0, shownX: 0, villageX: 0, villageShown: true, loops: 0 };
+  // the seaside's stops: deep inside the covered station (SEA_STOP, centred so the whole train is hidden), then the
+  // village halt on the way home (arriving from the right, stopping like any leftward train)
+  const SEA_STOP = arcAt(LINES.seaside, SEA_X1) + SEA_LS - 10, SEA_OPEN = arcAt(LINES.seaside, SEA_X1), SEA_DWELL = 25, SEA_TURN = 33;
+  let hiddenSteam = null, hideTrainTest = false; // test hook: hide the train and its steam, to compare frames with and without it
   const locoChimney = new THREE.Vector3();
   function placeTrain() {
-    const vis = train.state !== 'gap';
+    const vis = train.state !== 'gap' && !hideTrainTest;
     for (const m of trainParts) m.visible = vis;
+    // the loco's chimney is under the station's roof: its steam stops (puffs already out finish their life)
+    train.inside = trip.kind === 'seaside' && train.a + train.dir * 4 > SEA_OPEN + 3;
     if (!vis) return;
     for (let i = 0; i < OFFS.length; i++) {
       const f = trackFrame(train.a + train.dir * OFFS[i]);
@@ -706,15 +922,32 @@ export function buildVillage(world) {
     const T = train;
     if (T.state === 'gap') {
       T.timer -= dt;
-      if (T.timer <= 0) { T.dir = Math.random() < 0.7 ? 1 : -1; T.a = entry(T.dir); T.v = MAXV; T.state = 'in'; }
+      if (T.timer <= 0) { // the next pass: a key's trip (the schedule then carries on where it was), else the next of VISITS
+        if (trip.want) T.visit = trip.wantKind || (trip.last === 'workshop' ? 'seaside' : 'workshop');
+        else { T.visit = VISITS[visitIdx]; visitIdx = (visitIdx + 1) % VISITS.length; }
+        visitTotal++; visitLog.push(T.visit); if (visitLog.length > 64) visitLog.shift();
+        T.dir = T.visit !== 'village' ? 1 : Math.random() < 0.5 ? 1 : -1;   // a journey leaves to the right; a village visit comes from either side
+        T.a = entry(T.dir); T.v = MAXV; T.state = 'in';
+      }
     } else if (T.state === 'in') {
-      const stopA = HALT_S + T.dir * 17, dist = (stopA - T.a) * T.dir; // train centred on the platform
-      T.v = Math.max(0.6, Math.min(MAXV, Math.sqrt(2 * ACC * Math.max(0, dist))));
+      const stopA = T.stops.length ? T.stops[0] : HALT_S + T.dir * 17, dist = (stopA - T.a) * T.dir; // centred on the platform
+      T.v = Math.max(0.6, Math.min(MAXV, T.v + ACC * dt, Math.sqrt(2 * ACC * Math.max(0, dist)))); // speeds up, then brakes
       T.a += T.dir * Math.min(T.v * dt, Math.max(0, dist));
-      if (dist <= 0.01) { T.state = 'dwell'; T.timer = DWELL; T.v = 0; }
+      if (dist <= 0.01) {
+        T.state = 'dwell'; T.timer = T.stops.length && T.dwell.length ? T.dwell[0] : T.visit !== 'village' ? DWELL_TRIP : DWELL; T.v = 0; // a train that will take a journey waits 25 s first
+        // the terminus: the train is completely hidden now, so turn it round, engine leading the way out. The new
+        // span (loco front to last car) is exactly the old one, so nothing is left outside the station
+        if (T.turn[0]) { const d = T.dir; T.dir = -d; T.a -= d * SEA_TURN; }
+      }
     } else if (T.state === 'dwell') {
       T.timer -= dt;
-      if (T.timer <= 0) T.state = 'out';
+      if (T.timer <= 0) {
+        if (T.stops.length) { T.stops.shift(); T.dwell.shift(); T.turn.shift(); }
+        if (T.stops.length) T.state = 'in';                       // on to the next stop of the trip
+        else if (trip.active) { endTrip(); T.state = 'out'; }    // back at the village: shift everything home
+        else if (T.dir > 0 && (T.visit !== 'village' || trip.want)) { startTrip(); T.state = 'in'; }   // a journey visit (or a key's trip asked for meanwhile) leaves for it
+        else T.state = 'out';
+      }
     } else {
       T.v = Math.min(MAXV, T.v + ACC * dt);
       T.a += T.dir * T.v * dt;
@@ -724,8 +957,971 @@ export function buildVillage(world) {
   }
   placeTrain();
 
+  /* ---------- the trip: camera glide, scene chunks loaded near the screen, the village swapped out of sight ---------- */
+  const OFFX = X => SXK * X; // world shift for X screen units along the line: (+OFFX, 0, -OFFX)
+  function startTrip() {
+    const kind = trip.wantKind || (train.visit !== 'village' ? train.visit : trip.last === 'workshop' ? 'seaside' : 'workshop');
+    trip.wantKind = null; trip.want = false; trip.active = true; trip.kind = trip.last = kind;
+    LINE = LINES[kind]; showSeaGround(kind === 'seaside');
+    if (kind === 'seaside') { train.stops = [SEA_STOP, HALT_S - 17]; train.dwell = [SEA_DWELL, DWELL]; train.turn = [true, false]; }
+    else { train.stops = TRIP_STOPS.slice(); train.dwell = TRIP_DWELL.slice(); train.turn = [false, false]; }
+  }
+  function endTrip() { // the train stands at the village halt: the workshop's loop shifts everything back by the loop length (the seaside never moved the village)
+    if (trip.kind === 'workshop') { train.a -= TRIP_DS; trip.camX -= TRIP_L; trip.loops++; }
+    trip.active = false; trip.kind = null; LINE = LINES.workshop; showSeaGround(false);
+    setVillage(0); pan(true); placeTrain();
+    for (const i of [...chunks.keys()]) dropChunk(i);
+  }
+  function setVillage(X) { if (trip.villageX !== X) { trip.villageX = X; village.position.set(OFFX(X), 0, -OFFX(X)); bedEnds(); } }
+  // slide the root so the view follows; in whole render pixels (0.5 screen units at zoom 2), so nothing shimmers
+  function pan(force) {
+    const X = Math.round(trip.camX * 2) / 2;
+    if (X === trip.shownX && !force) return false;
+    trip.shownX = X; world.position.set(-OFFX(X), 0, OFFX(X));
+    return true;
+  }
+  // flat snow under the trip, in world-aligned 2x2 cells like the village ground (one quad, a repeating texture).
+  // The workshop's loop has one quad all the way round; the seaside's ends at the coast (SEA_Q), where the coast's own
+  // ground takes over (land, shore and sunk sea), and the far sea is a second quad. Only the one in use is shown.
+  const SEA_Q = SEA_XC + 6, SEA_FAR = SEA_XC + 80, SEA_Y = -2;                       // the quad ends here; the far sea starts here; water level
+  const flatPlane = (corners, y, mat) => {
+    const pts = corners.map(([X, sy]) => Gf(X, sy)), pos = [], uv = [];
+    for (const k of [0, 3, 1, 1, 3, 2]) { const [x, z] = pts[k]; pos.push(x, y, z); uv.push(x / 128, z / 128); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, mat);
+    m.receiveShadow = true;
+    travel.add(m);
+    return m;
+  };
+  const cellTexture = (pick) => {
+    const n = 64, data = new Uint8Array(n * n * 4);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const c = pick(i, j);
+      data.set([c.r, c.g, c.b].map(v => Math.round(Math.pow(v, 1 / 2.2) * 255)).concat(255), (j * n + i) * 4);
+    }
+    const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+    tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true;
+    return tex;
+  };
+  const snowC = [new THREE.Color(C.snow), new THREE.Color(C.snow2)], seaC = [new THREE.Color(C.sea), new THREE.Color(C.sea2)];
+  const snowTex = cellTexture((i, j) => snowC[hash(i, j) < 0.14 ? 1 : 0]);
+  // the same material parameters as the snow's, so the seaside shows no new shader
+  const planeMat = tex => new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide });
+  const snowPlane = flatPlane([[168, 80], [TRIP_L - 168, 80], [TRIP_L - 168, -95], [168, -95]], -0.03, planeMat(snowTex));
+  const snowPlaneSea = flatPlane([[168, 80], [SEA_Q, 80], [SEA_Q, -95], [168, -95]], -0.03, new THREE.MeshLambertMaterial({ map: snowTex, side: THREE.DoubleSide }));
+  const farSea = flatPlane([[SEA_FAR - 4, 95], [SEA_XC + 420, 95], [SEA_XC + 420, -110], [SEA_FAR - 4, -110]], SEA_Y - 0.05, planeMat(cellTexture((i, j) => seaC[hash(i, j, 5) < 0.22 ? 1 : 0])));
+  snowPlaneSea.visible = farSea.visible = false;
+  const showSeaGround = on => { snowPlane.visible = !on; snowPlaneSea.visible = farSea.visible = on; };
+  // chunks of 100 screen units between the village and its copy: dense woods, or the placeholder scene round TRIP_B
+  const CHUNK = 100, NCH = (TRIP_L - 340) / CHUNK, chunks = new Map(), chunkMat = trainMat; // already compiled: no shader hitch
+  const X0 = i => 170 + i * CHUNK, isScene = i => X0(i) + CHUNK > TRIP_B - 100 && X0(i) < TRIP_B + 100;
+  const chunkWanted = i => trip.kind !== 'seaside' || X0(i) < SEA_FAR - 10; // the seaside's line ends at the coast: past it, only sea
+  // Where the trip's trees go, per chunk. Grid points as before (9 x 8 units, jittered), kept by a slow value noise so
+  // the woods come in uneven clumps; two open clearings in each stretch; and a dead stand (mostly dead trees, open
+  // snow, the odd pine) that lies mostly above the line. In the scene round the halt: sparse, as before.
+  const vnoise = (X, Y, sc, sd) => {
+    const gx = X / sc, gy = Y / sc, ix = Math.floor(gx), iy = Math.floor(gy), fx = gx - ix, fy = gy - iy;
+    const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+    const a = hash(ix, iy, sd), b = hash(ix + 1, iy, sd), c = hash(ix, iy + 1, sd), d = hash(ix + 1, iy + 1, sd);
+    return (a + (b - a) * ux) * (1 - uy) + (c + (d - c) * ux) * uy;
+  };
+  const BARN_RX = 34, BARN_RY = 22;                                                // the barn's clearing, screen units about its middle
+  const TEAM_RX = 50, TEAM_RY = 38;                                                 // the reindeer's clearing, screen units about the middle deer
+  const CLEARINGS = [[225, -2, 24], [505, -60, 27], [835, 30, 25], [1110, -58, 28]]; // X, sy, radius (screen units)
+  // is a tree's base (jx, jy) too near the real curve? The line is read across the tree's width (+-8 units of x) so a sloping track
+  // cannot clip it: nothing from 18 below the line (the tree would stand in front of the train) to 14 above it (its trunk on the sleepers)
+  const nearLine = (syOf, jx, jy) => { for (let dx = -8; dx <= 8; dx += 4) { const d = jy - syOf(jx + dx); if (d > -18 && d < 14) return true; } return false; };
+  const STANDS = [[320, 28], [920, 28]];                                            // X, height above the line; 90 x 56 ellipse
+  const STAND_RX = 45, STAND_RY = 28, STAND_N = 12, SEP_X = 15, SEP_Y = 18; // ~12 dead trees; silhouettes kept apart by an ellipse of 15 x 18 units
+  const standCache = [];
+  function standTrees(si) { // dart throwing, in order of a hash: a candidate stays if clear of every tree already kept
+    if (standCache[si]) return standCache[si];
+    const [sx, up] = STANDS[si], cy = tripSy(sx) + up, out = [];
+    for (let n = 0; n < 160 && out.length < STAND_N; n++) {
+      const a = hash(n, si, 81) * Math.PI * 2, rad = Math.sqrt(hash(n, si, 82)), jx = sx + Math.cos(a) * rad * STAND_RX, jy = cy + Math.sin(a) * rad * STAND_RY;
+      if (nearLine(tripSy, jx, jy)) continue;
+      if (out.some(([, ox, oy]) => ((jx - ox) / SEP_X) ** 2 + ((jy - oy) / SEP_Y) ** 2 < 1)) continue;
+      out.push([Math.floor(hash(n, si, 83) * 4), jx, jy]);
+    }
+    return (standCache[si] = out);
+  }
+  // keep-clear boxes at the coast (screen units from the view's centre): the station and its approach, the cabin's
+  // opening, the lighthouse's point, the jetty's shore. [x0, x1, y0, y1]
+  const SEA_QUIET = [[-52, 24, -6, 58], [-58, 62, -70, -8], [14, 100, -20, 80]]; // the station and its approach, the fishing village and jetty, the cliffs and lighthouse
+  const seaQuiet = (rx, sy) => SEA_QUIET.some(([a, b, c, d]) => rx > a && rx < b && sy > c && sy < d);
+  const CLUMP_LO = 0.31, CLUMP_HI = 0.50;                                           // noise range between gap and clump
+  function plantChunk(i, legacy = false, kind = trip.kind) {
+    const sea = kind === 'seaside', syOf = sea ? seaSy : tripSy;
+    const x0 = X0(i), x1 = x0 + CHUNK, scene = !sea && isScene(i), out = { pines: [], dead: [] };
+    const stepX = 9, stepY = 8;
+    for (let X = x0; X < x1; X += stepX) for (let sy = -88; sy < 80; sy += stepY) {
+      const jx = X + (hash(X, sy, 51) - 0.5) * stepX * 0.8, jy = sy + (hash(X, sy, 52) - 0.5) * stepY * 0.8;
+      const ty = syOf(jx);
+      if (nearLine(syOf, jx, jy)) continue;
+      if (hash(X, sy, 54) > 0.88) continue;
+      if (scene && !legacy) { // the workshop's clearing: open snow in an ellipse, a quiet foreground, dense pines round and behind
+        const dx = jx - WS_X, ex = dx / 66, ey = (jy - (WS_Y + 30)) / 44;
+        if (ex * ex + ey * ey < 1) continue;
+        const [tx, ty2] = wsScreen(1, DEER_ZC[1]), tex = (jx - WS_X - tx) / TEAM_RX, tey = (jy - ty2) / TEAM_RY; // open snow all round the reindeer team
+        if (tex * tex + tey * tey < 1) continue;
+        const [bx, by] = wsScreen(-29.5, -57.5), bex = (jx - WS_X - bx) / BARN_RX, bey = (jy - by - 3) / BARN_RY; // and round the barn above it
+        if (bex * bex + bey * bey < 1) continue;
+        if (jy < ty - 18 && Math.abs(dx) < 80) continue;
+        if (hash(X, sy, 56) >= (Math.abs(dx) < 120 ? 0.9 : 0.1 + 0.92 * smooth(CLUMP_LO, CLUMP_HI, vnoise(jx, jy, 38, 61)))) continue;
+      } else if (!scene && !legacy) {
+        let keep = 0.05 + 0.92 * smooth(CLUMP_LO, CLUMP_HI, vnoise(jx, jy, 38, 61));
+        for (const [cx, cy, r] of CLEARINGS) if (Math.hypot(jx - cx, (jy - cy) * 1.25) < r + (hash(X, sy, 55) - 0.5) * 5) keep = 0;
+        for (const [sx, up] of STANDS) if (Math.hypot((jx - sx) / STAND_RX, (jy - tripSy(sx) - up) / STAND_RY) < 1) keep = 0.1; // the odd pine
+        if (sea) { // thinning toward the shore; nothing in the water, nor round the station, the cabin and the jetty
+          const rx = jx - SEA_XC;
+          keep *= 1 - 0.86 * smooth(-200, 10, rx);
+          if (inSea(rx + 5, jy) || onPoint(rx + 5, jy) || cliffAt(rx + 5, jy) || spurAt(rx + 5, jy) || seaQuiet(rx, jy)) keep = 0;
+        }
+        if (hash(X, sy, 56) >= keep) continue;
+      }
+      const [x, z] = Gf(jx, jy);
+      out.pines.push([Math.floor(hash(X, sy, 53) * 4), x, z]);
+    }
+    if (!legacy && !scene) for (let si = 0; si < STANDS.length; si++) for (const [kind, jx, jy] of standTrees(si)) { // the dead stands
+      if (jx < x0 || jx >= x1) continue;
+      const [x, z] = Gf(jx, jy);
+      out.dead.push([kind, x, z]);
+    }
+    if (!legacy && !scene) out.pines = out.pines.filter(([, x, z]) => { // no odd pine on top of a dead tree
+      for (let si = 0; si < STANDS.length; si++) for (const [, jx, jy] of standTrees(si)) {
+        const [dx, dz] = Gf(jx, jy);
+        if (Math.hypot(x - dx, z - dz) < 9) return false;
+      }
+      return true;
+    });
+    return out;
+  }
+  /* ---------- Santa's workshop: the trip's one scene, at the stop (screen x WS_X) ----------
+     Built in the chunk that holds TRIP_B, in the village's own isometric frame: everything is aligned to the world
+     axes like the village houses (+x faces screen right-down, +z faces screen left-down), so two walls and the roof
+     show. One voxel mesh (the track chunks' compiled material, casting shadows), ground cells for the trodden snow
+     and pond in the chunk's flat mesh, and instanced glow reusing the village's materials; no real lights.
+     Local coordinates are world units from the ground point under screen (WS_X, 0). */
+  const WS_X = TRIP_B + 17, WS_Y = tripSy(TRIP_B), WS_PUFFS = 10;
+  const wsBox = new THREE.BoxGeometry(1, 1, 1);
+  // the coast's lit boxes (panes, lanterns, bulbs) win any tie in depth against the wall or hull they sit in or against, so which surface shows can't change with the
+  // world's position or the depth buffer's rounding (on a real GPU a pane flush with its reveal flipped between yellow and wall as the view moved). Depth state only: same program.
+  const seaLampMat = new THREE.MeshBasicMaterial(); seaLampMat.polygonOffset = true; seaLampMat.polygonOffsetFactor = -2; seaLampMat.polygonOffsetUnits = -4;
+  let ws = null; // the live workshop: its lights and animated parts, to be driven by update()
+  let sea = null; // the live coast: its lights, the station's vent
+  /* the workshop's one moving part: the reindeers' heads, an instanced mesh on the deer's compiled material (so nothing
+     compiles on arrival). The elves' animation (two leg poses, carried parcels, a dropped pile) was taken out in the
+     freeze; it is recoverable from commit 3388449 (elfAt, runWorkshop, ELF_GEO, PARCEL_GEO). */
+  const DEER_ZC = [-48, -63, -78]; // the team, nearest the sleigh first; the lead is the last, farthest
+  const HEAD_GEO = DEER_GEO.up;                                                                      // neck and head; the antlers are a mesh of their own (they keep the body's heading, as the stag's do)
+  const HEAD_PAT = [[0, 0, 3.2], [0.75, 0, 1.4], [0, 0, 2.2], [-0.75, 0, 1.4], [0, 0, 2.6], [0, -0.55, 3], [0, 0, 1.8]]; // yaw, pitch, seconds
+  const HEAD_LEN = HEAD_PAT.reduce((a, p) => a + p[2], 0), HEAD_OFF = [0, 5.2, 10.4];
+  const wH = new THREE.Matrix4(), wT = new THREE.Matrix4(), wS = new THREE.Vector3();
+  const COS = [1, 0, -1, 0], SIN = [0, 1, 0, -1];                                                    // a quarter turn about y, exact
+  const turnY = (m, dir, x, y, z) => m.set(COS[dir], 0, SIN[dir], x, 0, 1, 0, y, -SIN[dir], 0, COS[dir], z, 0, 0, 0, 1);
+  function runWorkshop(dt) {
+    const w = ws;
+    w.clock += dt;
+    // the reindeer lift, turn and lower their heads, each on its own offset; the matrices only change at a change of pose
+    for (let i = 0; i < 3; i++) {
+      let t = (w.clock + HEAD_OFF[i]) % HEAD_LEN, k = 0;
+      while (t >= HEAD_PAT[k][2]) t -= HEAD_PAT[k++][2];
+      if (w.headK[i] === k) continue;
+      w.headK[i] = k;
+      turnY(wH, 1, 1, 0, DEER_ZC[i] + 1);
+      wH.multiply(wT.makeTranslation(2.5, 6, 0)).multiply(wT.makeRotationY(HEAD_PAT[k][0])).multiply(wT.makeRotationZ(HEAD_PAT[k][1])).multiply(wT.makeTranslation(-2.5, -6, 0));
+      w.headM.setMatrixAt(i, wH); w.headM.instanceMatrix.needsUpdate = true;
+      wH.multiply(wT.makeTranslation(ANT_C.x, ANT_C.y, ANT_C.z)).multiply(wT.makeRotationY(-HEAD_PAT[k][0])).multiply(wT.makeTranslation(-ANT_C.x, -ANT_C.y, -ANT_C.z));
+      w.antM.setMatrixAt(i, wH); w.antM.instanceMatrix.needsUpdate = true;
+    }
+  }
+  const [WS_OX, WS_OZ] = Gf(WS_X, 0).map(Math.round);
+  const WL = (dx, dy) => [Math.round(0.7071 * dx - 1.4142 * dy), Math.round(-0.7071 * dx - 1.4142 * dy)]; // screen offset (right, up) -> local x, z
+  const wsScreen = (x, z) => [(x - z) * SXK, -(x + z) * K];                                                 // local ground point -> screen offset
+  function buildWorkshop(g, parts) {
+    const v = new Vox(), wg = new THREE.Group();
+    wg.position.set(WS_OX, 0, WS_OZ);
+    const lm = (x, y, z, sx = 1, sy = 1, sz = 1, ry = 0, rx = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, 0, 'YXZ')), new THREE.Vector3(sx, sy, sz));
+    const lights = [], kinds = [], spillL = [], spillK = [], poolL = [], poolK = [], discs = [];
+    const light = (m, kind) => { lights.push(m); kinds.push(kind); };
+    const spill = (m, k = 1) => { spillL.push(m); spillK.push(k); };
+    const pool = m => { poolL.push(m); poolK.push(1); };
+    const stone = (x, y, z) => ((x * 7 + z * 3 + y) & 3) === 0 ? C.stone2 : C.stone;
+    const S0 = sAt(WS_X);
+    const BX0 = -35, BX1 = -24, BZ0 = -65, BZ1 = -50, BWH = 7, BDZ0 = -61, BDZ1 = -54;   // the barn: 12 x 16, walls 7 high, an 8 wide door
+
+    /* ground cover: 2 x 2 cells in the flat mesh, irregular like the village road */
+    const taken = new Set(), TROD = C.path, TROD2 = C.path2;
+    const cell = (x, z, col, h = 0.3) => parts.push(colorBox(2, h, 2, col, new THREE.Matrix4().makeTranslation(WS_OX + x + 1, h / 2, WS_OZ + z + 1)));
+    const trodden = (pts, wid) => {
+      for (let s = 0; s < pts.length - 1; s++) {
+        const [ax, az] = pts[s], [bx, bz] = pts[s + 1], len = Math.hypot(bx - ax, bz - az);
+        for (let t = 0; t <= len; t++) {
+          const px = ax + (bx - ax) * t / len, pz = az + (bz - az) * t / len, R = wid * 0.7 + 2;
+          for (let cx = Math.floor((px - R) / 2) * 2; cx <= px + R; cx += 2) for (let cz = Math.floor((pz - R) / 2) * 2; cz <= pz + R; cz += 2) {
+            const k = cx + ',' + cz;
+            if (taken.has(k) || Math.hypot(cx + 1 - px, cz + 1 - pz) > wid * 0.5 * (0.55 + 0.8 * hash(cx, cz, 31))) continue;
+            taken.add(k); cell(cx, cz, hash(cx, cz, 32) < 0.35 ? TROD2 : TROD);
+          }
+        }
+      }
+    };
+
+    /* the hall: a log cabin, long axis along z; its long wall (+x) faces right-down, its gable end (+z) left-down */
+    const WH = 14, HX0 = -37, HX1 = -12, HZ0 = -7, HZ1 = 38;
+    const logs = y => ((y >> 1) & 1 ? C.timber : C.timber2);
+    v.box(HX0, 0, HZ0, HX1, 1, HZ1, stone);
+    for (let y = 2; y < WH; y++) for (let x = HX0; x <= HX1; x++) for (let z = HZ0; z <= HZ1; z++) {
+      const px = x < HX0 + 2 || x > HX1 - 2, pz = z < HZ0 + 2 || z > HZ1 - 2;
+      if (px || pz) v.set(x, y, z, px && pz ? C.timber : logs(y));
+    }
+    // roof: ridge along z, steep, red with snow thicker toward the crest; the end walls rise to it
+    const RX0 = HX0 - 1, RX1 = HX1 + 1, RZ0 = HZ0 - 1, RZ1 = HZ1 + 1;
+    const dist = x => Math.min(x - RX0, RX1 - x), rise = x => Math.floor(dist(x) * 1.0);
+    for (let x = RX0; x <= RX1; x++) for (let z = RZ0; z <= RZ1; z++) {
+      const base = WH + rise(x), end = z === RZ0 || z === RZ1, eave = dist(x) === 0;
+      for (let y = WH; y <= base; y++) v.set(x, y, z, end && y < base - 1 ? C.timber2 : C.red);
+      // snow in a few large calm patches and bands along the slope (a slow value noise), thicker toward the crest;
+      // the red shows between them, as on the village roofs
+      const sn = vnoise(z, x * 2.2, 12, 21) + 0.4 * Math.pow(dist(x) / 13, 1.3), snowy = !eave && !end && sn > 0.84;
+      v.set(x, base + 1, z, end || eave ? C.red : snowy ? (sn < 0.88 ? C.snow2 : C.snow) : C.red);
+    }
+    // openings through a 2-thick wall: trim, a cross of bars, a lit pane behind. X: in a +x wall at xf; Z: in a +z wall at zf
+    const opX = (z0, z1, y0, y1, xf, bars) => {
+      for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) { v.del(xf, y, z); v.del(xf - 1, y, z); }
+      for (let z = z0 - 1; z <= z1 + 1; z++) for (const x of [xf, xf - 1]) { v.set(x, y0 - 1, z, C.cream); v.set(x, y1 + 1, z, C.cream); }
+      for (let y = y0; y <= y1; y++) for (const z of [z0 - 1, z1 + 1]) { v.set(xf, y, z, C.cream); v.set(xf - 1, y, z, C.cream); }
+      if (bars) { const mz = (z0 + z1) >> 1, my = (y0 + y1) >> 1; for (let y = y0; y <= y1; y++) v.set(xf, y, mz, C.timber); for (let z = z0; z <= z1; z++) v.set(xf, my, z, C.timber); }
+      light(lm(xf - 0.7, (y0 + y1 + 1) / 2, (z0 + z1 + 1) / 2, 0.3, y1 - y0 + 1, z1 - z0 + 1), 0);
+      const w = z1 - z0 + 1, zc = (z0 + z1 + 1) / 2;
+      pool(lm(xf + 5, 0.35, zc, w + 8, 8, 1, Math.PI / 2, -Math.PI / 2));    // bright edge on the wall's foot (-x), fading out over 8
+    };
+    const opZ = (x0, x1, y0, y1, zf, bars) => {
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { v.del(x, y, zf); v.del(x, y, zf - 1); }
+      for (let x = x0 - 1; x <= x1 + 1; x++) for (const z of [zf, zf - 1]) { v.set(x, y0 - 1, z, C.cream); v.set(x, y1 + 1, z, C.cream); }
+      for (let y = y0; y <= y1; y++) for (const x of [x0 - 1, x1 + 1]) { v.set(x, y, zf, C.cream); v.set(x, y, zf - 1, C.cream); }
+      if (bars) { const mx = (x0 + x1) >> 1, my = (y0 + y1) >> 1; for (let y = y0; y <= y1; y++) v.set(mx, y, zf, C.timber); for (let x = x0; x <= x1; x++) v.set(x, my, zf, C.timber); }
+      light(lm((x0 + x1 + 1) / 2, (y0 + y1 + 1) / 2, zf - 0.7, x1 - x0 + 1, y1 - y0 + 1, 0.3), 0);
+      const w = x1 - x0 + 1, xc = (x0 + x1 + 1) / 2;
+      pool(lm(xc, 0.35, zf + 5, w + 8, 8, 1, 0, -Math.PI / 2));
+    };
+    opX(-3, 2, 6, 12, HX1, true); opX(28, 33, 6, 12, HX1, true);               // the long wall, either side of the porch
+    opZ(-34, -30, 6, 12, HZ1, true); opZ(-20, -16, 6, 12, HZ1, true);           // the gable end
+    {   // a lit round-ish window in the gable, framed in cream
+      const xm = -24, y0 = WH + 2, y1 = WH + 6, zf = RZ1 + 1;
+      v.box(xm - 3, y0 - 1, zf, xm + 2, y0 - 1, zf, C.cream); v.box(xm - 3, y1 + 1, zf, xm + 2, y1 + 1, zf, C.cream);
+      v.box(xm - 3, y0, zf, xm - 3, y1, zf, C.cream); v.box(xm + 2, y0, zf, xm + 2, y1, zf, C.cream);
+      v.box(xm, y0, zf, xm - 1, y1, zf, C.timber); v.box(xm - 2, (y0 + y1) >> 1, zf, xm + 1, (y0 + y1) >> 1, zf, C.timber);
+      light(lm(xm - 0.5, (y0 + y1 + 1) / 2, zf + 0.1, 4, y1 - y0 + 1, 0.2), 0);
+    }
+
+    /* the porch: a cross-gable on the long wall, the great door under it */
+    const PZ = 16, PW = 9, PX1 = HX1 + 6;
+    for (let y = 2; y < WH; y++) for (let x = HX1 + 1; x <= PX1; x++) for (let z = PZ - PW; z < PZ + PW; z++) {
+      const front = x >= PX1 - 1, side = z < PZ - PW + 2 || z >= PZ + PW - 2;
+      if (front || side) v.set(x, y, z, front && side ? C.timber : logs(y));
+    }
+    v.box(HX1 + 1, 0, PZ - PW, PX1, 1, PZ + PW - 1, stone);
+    for (let x = HX1 + 1; x <= PX1; x++) for (let z = PZ - PW; z < PZ + PW; z++) {
+      const top = WH + Math.floor((PW - Math.abs(z + 0.5 - PZ)) * 1.1), front = x >= PX1 - 1;
+      for (let y = WH; y <= top; y++) v.set(x, y, z, front && y < top - 1 ? C.timber2 : C.red);
+      if (!front && vnoise(x * 1.5, z, 6, 23) + 0.1 * (top - WH) / 9 > 0.52) v.set(x, top + 1, z, C.snow); else v.set(x, top + 1, z, C.red);
+    }
+    const DZ0 = PZ - 4, DZ1 = PZ + 3, DY1 = 12;                                    // the door: 8 wide, 11 high
+    for (let z = DZ0; z <= DZ1; z++) for (let y = 2; y <= DY1; y++) { v.del(PX1, y, z); v.del(PX1 - 1, y, z); }
+    for (let y = 2; y <= DY1 + 1; y++) for (const z of [DZ0 - 1, DZ1 + 1]) { v.set(PX1, y, z, C.gold); v.set(PX1 - 1, y, z, C.gold); }
+    for (let z = DZ0 - 1; z <= DZ1 + 1; z++) { v.set(PX1, DY1 + 1, z, C.gold); v.set(PX1 - 1, DY1 + 1, z, C.gold); }
+    for (const [z0, z1] of [[DZ0 - 4, DZ0 - 3], [DZ1 + 3, DZ1 + 4]]) v.box(PX1 + 1, 2, z0, PX1 + 5, DY1, z1, C.door); // leaves swung out
+    v.box(PX1 + 1, 0, DZ0 - 2, PX1 + 3, 0, DZ1 + 2, C.stone2); v.box(PX1 + 1, 1, DZ0 - 1, PX1 + 1, 1, DZ1 + 1, C.stone2); // steps
+    light(lm(PX1 - 0.7, (2 + DY1 + 1) / 2, PZ, 0.3, DY1 - 1, 8), 3);
+    pool(lm(PX1 + 4 + 7, 0.35, PZ, 12, 14, 1, Math.PI / 2, -Math.PI / 2));            // starts at the foot of the steps (x = PX1 + 4), between the door leaves
+    // sign board over the door, and a gold star on the gable
+    v.box(PX1 + 1, WH + 1, PZ - 5, PX1 + 1, WH + 3, PZ + 4, C.cream);
+    v.box(PX1 + 1, WH + 1, PZ - 5, PX1 + 1, WH + 1, PZ + 4, C.gold); v.box(PX1 + 1, WH + 3, PZ - 5, PX1 + 1, WH + 3, PZ + 4, C.gold);
+    for (let z = PZ - 4; z <= PZ + 3; z += 2) v.set(PX1 + 1, WH + 2, z, C.red);
+    v.box(PX1 - 1, WH + 9, PZ - 1, PX1, WH + 13, PZ, C.gold); v.box(PX1 - 1, WH + 11, PZ - 3, PX1, WH + 12, PZ + 2, C.gold);
+    // chimney on the long slope, with its smoke
+    const CHX = -22, CHZ = 2;
+    v.box(CHX, WH + 2, CHZ, CHX + 3, WH + 15, CHZ + 3, (x, y) => hash(x, y, 9) < 0.3 ? C.stone2 : C.brick);
+    v.box(CHX - 1, WH + 16, CHZ - 1, CHX + 4, WH + 16, CHZ + 4, C.snow);
+    const smokeAt = new THREE.Vector3(CHX + 1.5 + WS_OX, WH + 18, CHZ + 1.5 + WS_OZ);
+    // warm light along the roof's long edge at night: a strip lying on the slope, bright at the eave
+    {
+      const n = new THREE.Vector3(Math.SQRT1_2, Math.SQRT1_2, 0), up = new THREE.Vector3(-Math.SQRT1_2, Math.SQRT1_2, 0);
+      const yAx = up.clone().negate(), xAx = new THREE.Vector3().crossVectors(yAx, n);
+      for (const [za, zb] of [[HZ0 - 1, PZ - PW - 2], [PZ + PW + 2, HZ1 + 2]]) { // either side of the porch's gable, which would cut a long strip
+        const m = new THREE.Matrix4().makeBasis(xAx, yAx, n).scale(new THREE.Vector3(zb - za, 7, 1));
+        m.setPosition(RX1 - 2.6, WH + 2.9, (za + zb) / 2);
+        spill(m, 0.95);
+      }
+    }
+
+
+    /* the barn: above the team, up-left of the lead (screen about +18, +30 from the stop's centre). Ridge along z, parallel to
+       the reindeer line; a gambrel roof (steep lower slope, shallow upper) in dark slate under snow; weathered grey-brown
+       upright boards on 2-thick walls; a wide double door on the +x wall facing the team (one leaf open, warm inside), a
+       hayloft opening in the +z gable, and hay bales. Static, in this mesh; its only glows are the lit panes and one pool. */
+    {
+      const bc = (x, y, z) => { const a = hash(x + z, 5 + (y >> 2), 61); return ((x * 3 + z) & 1) ? (a < 0.3 ? C.barn3 : C.barn) : (a < 0.3 ? C.barn : C.barn2); }; // upright boards
+      v.box(BX0, 0, BZ0, BX1, 0, BZ1, stone);
+      for (let y = 1; y < BWH; y++) for (let x = BX0; x <= BX1; x++) for (let z = BZ0; z <= BZ1; z++)
+        if (x < BX0 + 2 || x > BX1 - 2 || z < BZ0 + 2 || z > BZ1 - 2) v.set(x, y, z, bc(x, y, z));
+      const R = [0, 2, 4, 5, 6, 7];                                                    // roof rise by distance from the eave: steep, then shallow
+      for (let x = BX0; x <= BX1; x++) for (let z = BZ0; z <= BZ1; z++) {
+        const top = BWH + R[Math.min(x - BX0, BX1 - x)], end = z === BZ0 || z === BZ1;
+        for (let y = BWH; y <= top; y++) {
+          const crown = y === top, n = hash(x, z, 71);
+          v.set(x, y, z, end && !crown && y < top - 1 ? C.barn2 : crown ? (n < 0.12 ? C.roofSlate : n < 0.6 ? C.snow : C.snow2) : y === top - 1 && !end && n > 0.45 ? C.snow2 : C.roofSlate);
+        }
+      }
+      // the door: 6 wide (DZ0..DZ1), 5 high. Left half open (warm inside), right half a closed leaf, a third leaf swung out at the open side
+      for (let z = BDZ0; z <= BDZ1; z++) for (let y = 1; y <= 5; y++) { v.del(BX1, y, z); v.del(BX1 - 1, y, z); }
+      for (let z = BDZ0 - 1; z <= BDZ1 + 1; z++) for (const x of [BX1, BX1 - 1]) v.set(x, 6, z, C.barn3);
+      for (let y = 1; y <= 5; y++) for (const z of [BDZ0 - 1, BDZ1 + 1]) for (const x of [BX1, BX1 - 1]) v.set(x, y, z, C.barn3);
+      for (let z = BDZ0 + 4; z <= BDZ1; z++) for (let y = 1; y <= 5; y++) for (const x of [BX1, BX1 - 1]) v.set(x, y, z, y === 3 ? C.barn3 : C.timber);
+      v.box(BX1 + 1, 1, BDZ0 - 3, BX1 + 3, 5, BDZ0 - 2, (x, y) => (y === 3 ? C.barn3 : C.timber));   // the open leaf, swung out 3 beyond the jamb
+      light(lm(BX1 - 0.7, 3.5, BDZ0 + 2, 0.3, 5, 4), 3);                                  // the open half, warm
+      // the hayloft: 4 x 4 in the +z gable, a lit pane at the back
+      const HX0 = BX0 + 4, HX1 = HX0 + 3, HY0 = 8, HY1 = 11;
+      for (let x = HX0; x <= HX1; x++) for (let y = HY0; y <= HY1; y++) { v.del(x, y, BZ1); v.del(x, y, BZ1 - 1); }
+      for (let x = HX0 - 1; x <= HX1 + 1; x++) for (const z of [BZ1, BZ1 - 1]) { v.set(x, HY0 - 1, z, C.barn3); v.set(x, HY1 + 1, z, C.barn3); }
+      for (let y = HY0; y <= HY1; y++) for (const x of [HX0 - 1, HX1 + 1]) for (const z of [BZ1, BZ1 - 1]) v.set(x, y, z, C.barn3);
+      light(lm((HX0 + HX1 + 1) / 2, (HY0 + HY1 + 1) / 2, BZ1 - 0.7, 4, 4, 0.3), 0);
+      // hay bales by the door, on the +z side clear of the opening
+      const bale = (x, y, z, w, h, d) => v.box(x, y, z, x + w - 1, y + h - 1, z + d - 1, (xx, yy, zz) => (hash(xx, zz + yy * 3, 8) < 0.3 ? C.sack : C.straw));
+      bale(BX1 + 1, 0, BDZ1 + 3, 3, 2, 4); bale(BX1 + 1, 2, BDZ1 + 4, 3, 2, 2);
+      // one soft pool on the snow in front of the door
+      pool(lm(BX1 + 1 + 4.5, 0.35, BDZ0 + 2, 11, 9, 1, Math.PI / 2, -Math.PI / 2));
+      // a short trodden path from the door toward the team
+      trodden([[BX1 + 3, BDZ0 + 2], [-14, BDZ0 + 2], [-7, BDZ0 + 3]], 4);
+    }
+
+    /* paths: from the door past the sleigh, and along to the plank crossing and the platform's end */
+    trodden([[-4, 16], [2, 10], [6, 0], [5, -9], [4, -14]], 8);
+    trodden([[-4, 16], [20, 14], [40, 10], [54, 8]], 7);
+    trodden([[54, 8], [52, 18], [41, 30]], 6);
+    parts.push(part(S0 + 33, 0, 0.95, 7, 0.4, 12, C.timber2));                         // planks over the line
+    parts.push(...strip(S0 - 37, S0 + 8, 6, 0.4, 0.8, 4.4, C.stone), ...strip(S0 - 37, S0 + 8, 4.1, 0.85, 0.15, 0.7, C.cream)); // the platform
+
+    const gift = (x, y, z, w, h, d, col, rib) => {
+      v.box(x, y, z, x + w - 1, y + h - 1, z + d - 1, col);
+      v.box(x + w - 1, y, z + (d >> 1), x + w - 1, y + h - 1, z + (d >> 1), rib);   // down the +x face
+      v.box(x + (w >> 1), y, z + d - 1, x + (w >> 1), y + h - 1, z + d - 1, rib);   // down the +z face
+      v.box(x, y + h - 1, z + (d >> 1), x + w - 1, y + h - 1, z + (d >> 1), rib);   // over the top, both ways
+      v.box(x + (w >> 1), y + h - 1, z, x + (w >> 1), y + h - 1, z + d - 1, rib);
+    };
+    gift(-4, 0, 27, 5, 4, 5, C.red, C.gold); gift(1, 0, 28, 4, 4, 4, C.elfBlue, C.cream); gift(-3, 4, 28, 4, 3, 4, C.giftGreen, C.gold); // one neat group by the door, clear of the path
+
+    /* the sleigh: long axis along z, facing -z (up-right on screen). Curled-up runners, a gap under the body, a high
+       curved back, a low front, a full sack. l runs from the back (0) to the front (24); xo across (0..7). */
+    const SXL = -3, SZ0 = -14;
+    const SB = (l0, l1, y0, y1, x0, x1, c) => v.box(SXL + x0, y0, SZ0 - l1, SXL + x1, y1, SZ0 - l0, c);
+    for (const [a, b] of [[0, 1], [6, 7]]) {
+      SB(1, 19, 0, 1, a, b, C.gold); SB(0, 0, 1, 2, a, b, C.gold);                                   // runners, thin, curling up at the front
+      SB(19, 20, 2, 3, a, b, C.gold); SB(21, 22, 4, 5, a, b, C.gold); SB(23, 24, 6, 8, a, b, C.gold);
+      SB(4, 5, 2, 4, a, b, C.post); SB(14, 15, 2, 4, a, b, C.post);                                  // struts: open air between runner and body
+      SB(5, 13, 6, 7, a, b, C.red); SB(5, 13, 8, 8, a, b, C.gold);                                   // sides, with a gold rim
+      SB(14, 19, 6, 6, a, b, C.red); SB(14, 19, 7, 7, a, b, C.gold);                                 // lower toward the front
+      SB(4, 4, 6, 8, a, b, C.red); SB(4, 4, 9, 9, a, b, C.gold);
+    }
+    SB(1, 19, 5, 5, 0, 7, C.carriage);                                                                // floor
+    SB(1, 1, 6, 14, 0, 7, C.red); SB(1, 1, 15, 15, 0, 7, C.gold);                                     // the back: high, and curling over
+    SB(2, 2, 6, 12, 0, 7, C.red); SB(2, 2, 13, 13, 0, 7, C.gold);
+    SB(3, 3, 6, 10, 0, 7, C.red); SB(3, 3, 11, 11, 0, 7, C.gold);
+    SB(0, 0, 13, 16, 1, 6, C.gold);
+    SB(19, 19, 6, 9, 0, 7, C.red); SB(19, 19, 10, 10, 1, 6, C.gold); SB(20, 20, 8, 10, 2, 5, C.gold); // the dash, with a scroll
+    SB(4, 5, 6, 6, 2, 5, C.cream);                                                                    // seat
+    SB(6, 13, 6, 8, 2, 5, C.sack); SB(6, 13, 9, 10, 1, 6, C.sack); SB(7, 12, 11, 11, 1, 6, C.sack);   // the sack: full, bulging over the rim
+    SB(7, 12, 12, 12, 2, 5, C.sack); SB(8, 11, 13, 13, 3, 4, C.sack); SB(9, 10, 14, 14, 3, 4, C.red); SB(9, 10, 15, 15, 3, 4, C.sack);
+    gift(SXL + 1, 6, SZ0 - 17, 5, 3, 4, C.elfBlue, C.cream);                                           // a parcel in the front
+    gift(8, 0, -27, 5, 4, 5, C.red, C.gold); gift(13, 0, -25, 4, 4, 4, C.elfBlue, C.cream); gift(9, 4, -26, 4, 3, 4, C.giftGreen, C.gold); // and a neat group on the snow beside it, off the path
+    discs.push(lm(SXL + 4, 0.4, SZ0 - 12, 14, 32, 1, 0, -Math.PI / 2));                               // warm on the snow round it
+
+    /* three reindeer in a line in front of the sleigh (the village's shapes), facing -z. Only bodies and legs are here;
+       the heads are one instanced mesh (below), so they can lift and turn. Gold reins join them to the sleigh. */
+    const deer = zc => {
+      const put = (a0, y0, d0, a1, y1, d1, c) => v.box(d0, y0, zc + 3 - a1, d1, y1, zc + 3 - a0, c);
+      put(0, 3, 0, 5, 5, 1, C.deer); put(-1, 4, 0, 0, 5, 1, C.cream);
+      put(0, 0, 0, 1, 2, 1, C.deer); put(4, 0, 0, 5, 2, 1, C.deer);
+      put(2, 3, 0, 2, 5, 1, C.gold);                                       // harness strap
+    };
+    for (const zc of DEER_ZC) deer(zc);
+    v.box(0, 5, -44, 0, 5, -42, C.gold); v.box(0, 6, -41, 0, 6, -39, C.gold); v.box(0, 7, -38, 0, 7, -36, C.gold); v.set(0, 8, -35, C.gold); // up to the dash
+    v.box(0, 5, -59, 0, 5, -51, C.gold); v.box(0, 5, -74, 0, 5, -66, C.gold);                                         // deer to deer
+    for (const zc of DEER_ZC) discs.push(lm(1.5, 0.4, zc, 14, 15, 1, 0, -Math.PI / 2));                                // a faint warm oval under each deer at night
+
+    /* a short striped pole, the market tree standing alone (its lit star is below, with the other lamps), two low lamps */
+    { const px = -6, pz = -10; for (let y = 0; y < 12; y++) v.box(px, y, pz, px + 1, y, pz + 1, ((y >> 1) & 1) ? C.cream : C.red); v.box(px - 1, 12, pz - 1, px + 2, 13, pz + 2, C.gold); } // short, above the line by the door, clear of the elves' lanes
+    const WT = WL(46, -8);                                                                                      // the tree's foot (local x, z): right of the door, clear of the team
+    light(lm(WT[0], TREE.starY, WT[1], 2, 2, 2), 3);                                                             // the star, lit day and night
+    const lamp = (x, z) => {
+      v.box(x, 0, z, x + 1, 7, z + 1, C.post); v.box(x - 1, 8, z - 1, x + 2, 8, z + 2, C.post); v.box(x - 1, 12, z - 1, x + 2, 12, z + 2, C.snow);
+      light(lm(x + 1, 10, z + 1, 3, 3, 3), 1);
+      discs.push(lm(x + 1, 0.4, z + 1, 22, 22, 1, 0, -Math.PI / 2));
+    };
+    { const [lx, lz] = WL(30, -12); lamp(lx, lz); const [px, pz] = WL(-41, -27); lamp(px, pz); }
+
+    /* the foreground: a frozen pond like the village's, and three small pines, low and sparse */
+    {
+      const [pcx, pcy, rx, ry] = [-10, -46, 17, 5.2];
+      for (let cx = -80; cx <= 120; cx += 2) for (let cz = -20; cz <= 140; cz += 2) {
+        const [sx, sy] = wsScreen(cx + 1, cz + 1), ex = (sx - pcx) / rx, ey = (sy - pcy) / ry;
+        const d = Math.hypot(ex, ey);                               // the village pond: a clear oval, a darker rim outside 0.74
+        if (d < 1) cell(cx, cz, d > 0.74 ? C.ice : C.pond, 0.25);
+      }
+      for (const [sx, sy, h] of [[-54, -40, 14], [47, -42, 12], [31, -55, 13]]) {
+        const [x, z] = WL(sx, sy);
+        v.box(x - 1, 0, z - 1, x, 2, z, C.trunk);
+        for (let t = 0; t < 3; t++) { const r = 4 - t, y0 = 3 + t * 3; v.box(x - r, y0, z - r, x + r - 1, y0 + 1, z + r - 1, (xx, yy, zz) => (hash(xx, zz, 17) < 0.4 ? C.pine : C.pine2)); v.box(x - r + 1, y0 + 2, z - r + 1, x + r - 2, y0 + 2, z + r - 2, C.snow); }
+        v.box(x - 1, 12, z - 1, x, 13, z, C.pine2); v.box(x - 1, 14, z - 1, x, 14, z, C.snow);
+      }
+    }
+
+    const mesh = v.mesh(chunkMat);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    wg.add(mesh);
+    const lampM = new THREE.InstancedMesh(wsBox, windows.material, lights.length);
+    lights.forEach((m, i) => { lampM.setMatrixAt(i, m); lampM.setColorAt(i, DARK); });
+    lampM.frustumCulled = false; wg.add(lampM);
+    const spillMesh = new THREE.InstancedMesh(windows.geometry, wsSpillMat, spillL.length);
+    const poolMesh = new THREE.InstancedMesh(windows.geometry, wsPoolMat, poolL.length);
+    spillL.forEach((m, i) => { spillMesh.setMatrixAt(i, m); spillMesh.setColorAt(i, DARK); });
+    poolL.forEach((m, i) => { poolMesh.setMatrixAt(i, m); poolMesh.setColorAt(i, DARK); });
+    spillMesh.frustumCulled = poolMesh.frustumCulled = false; wg.add(spillMesh, poolMesh);
+    const discMesh = instanced(windows.geometry, wsDiscMat, discs); discMesh.instanceColor = null; wg.add(discMesh);
+    // the market tree: the village's needles (shared geometry and material), moved here, with its bulbs and star
+    const treeMesh = new THREE.Mesh(TREE.geo, TREE.mat); treeMesh.position.set(WT[0] - TREE.px, 0, WT[1] - TREE.pz); wg.add(treeMesh);
+    const tOff = new THREE.Matrix4().makeTranslation(WT[0] - TREE.px, 0, WT[1] - TREE.pz), tFair = new THREE.InstancedMesh(fairy.geometry, fairy.material, TREE.fairy.length);
+    TREE.fairy.forEach((m, i) => { tFair.setMatrixAt(i, m.clone().premultiply(tOff)); tFair.setColorAt(i, DARK); });
+    tFair.frustumCulled = false; wg.add(tFair);
+    const mk = (geo, n) => { const m = new THREE.InstancedMesh(geo, deerMat, n); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; wg.add(m); return m; };
+    const headM = mk(HEAD_GEO, 3), antM = mk(DEER_GEO.antUp, 3);
+    g.add(wg);
+    ws = { lampM, kinds, spillMesh, poolMesh, spillK, poolK, nSpill: spillL.length, nPool: poolL.length, headM, antM, tree: { mesh: tFair, d: TREE.fairyD },
+      clock: 0, headK: [-1, -1, -1] };
+    runWorkshop(0);
+    for (let k = 0; k < WS_PUFFS; k++) smokeAt.toArray(puffO, (nHouse + STEAM + k) * 3);
+    g.userData.ws = true;
+  }
+
+  /* ---------- the seaside (round 1: layout blockout) ----------
+     Built in the chunk that holds the view's centre (SEA_XC), in the village's isometric frame: everything aligned to
+     the world axes. One voxel mesh (the chunks' compiled material, casting shadows): station, lighthouse and rocks,
+     cabin, jetty, boat. The coast's ground is its own mesh of 2x2 cells (land at 0, sea sunk to SEA_Y, banks between,
+     snowy pebbles along the edge); the far sea is a flat quad. Lights are the workshop's instanced glow meshes
+     (no real lights). Water movement, the lighthouse beam, foam and the boat's bobbing are round 2. */
+  function coastMesh(calmAt, lamps, lant) {
+    const pos = [], nor = [], col = [], idx = [], c = new THREE.Color(), W = [];   // W: the sea's top faces, for the water's movement
+    const pm = (a, n) => ((a % n) + n) % n;
+    const rel = (i, j) => { const x = i * 2 + 1, z = j * 2 + 1; return [(x - z) * SXK - SEA_XC, -7 * CY - (x + z) * K]; };
+    const RX0 = SEA_Q - SEA_XC - 4, RX1 = SEA_FAR - SEA_XC + 48, SY0 = -100, SY1 = 92; // out to rx ~128: the cliffs carry on for widescreen
+    const box = [[RX0, SY0], [RX1, SY0], [RX1, SY1], [RX0, SY1]].map(([a, b]) => Gf(SEA_XC + a, b));
+    const i0 = Math.floor(Math.min(...box.map(p => p[0])) / 2) - 1, i1 = Math.ceil(Math.max(...box.map(p => p[0])) / 2) + 1;
+    const j0 = Math.floor(Math.min(...box.map(p => p[1])) / 2) - 1, j1 = Math.ceil(Math.max(...box.map(p => p[1])) / 2) + 1;
+    const isSea = (i, j) => { const [rx, sy] = rel(i, j); return inSea(rx, sy); };
+    const near = (i, j, want) => { // Chebyshev distance (1 or 2) to the nearest cell of the other kind, else 3
+      for (let r = 1; r <= 2; r++) for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++)
+        if (Math.max(Math.abs(a), Math.abs(b)) === r && isSea(i + a, j + b) === want) return r;
+      return 3;
+    };
+    const HL = (i, j) => { const [rx, sy] = rel(i, j); return cliffAt(rx, sy); };   // headland height of a land cell, 0 on the flat
+    const H = (i, j) => isSea(i, j) ? SEA_Y : HL(i, j);
+    const nearCliff = (i, j) => { for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) if (!isSea(i + a, j + b) && HL(i + a, j + b) > 0) return true; return false; };
+    const LAYER = [C.cliff, C.cliff2, C.cliff3, C.cliff2, C.stone2];              // strata of the rock face, bands of 3, ragged cell by cell
+    const quad = (pts, n, color) => {
+      const base = pos.length / 3;
+      c.set(color);
+      for (const p of pts) { pos.push(...p); nor.push(...n); col.push(c.r, c.g, c.b); }
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const [rx, sy] = rel(i, j);
+      if (rx < RX0 || rx > RX1 || sy < SY0 || sy > SY1) continue;
+      const sea = isSea(i, j), hl = sea ? 0 : HL(i, j), h = sea ? SEA_Y : hl, x0 = i * 2, z0 = j * 2, x1 = x0 + 2, z1 = z0 + 2, r = hash(i, j, 5), cp = hash(pm(i, 64), pm(j, 64), sea ? 5 : 0);
+      let color;
+      if (sea) { const d = near(i, j, false), cf = d < 3 && nearCliff(i, j); color = d === 1 ? (cf ? C.surf : C.shallow) : d === 2 ? (r < (cf ? 0.6 : 0.5) ? (cf ? C.surf : C.shallow) : C.sea2) : cp < 0.22 ? C.sea2 : C.sea; } // a pale ring at the cliffs' foot
+      else if (hl) {   // the cliff's top: snow, rock showing at the edges
+        const edge = H(i + 1, j) < h || H(i, j + 1) < h || H(i - 1, j) < h || H(i, j - 1) < h;
+        color = edge ? (r < 0.45 ? C.cliff3 : r < 0.75 ? C.snow2 : C.snow) : r < 0.14 ? C.snow2 : C.snow;
+      } else {
+        const d = near(i, j, true), pt = onPoint(rx, sy);
+        if (d === 1) color = r < 0.3 ? C.snow2 : [C.stone, C.stone2, C.ballast][Math.floor(hash(i, j, 6) * 3)];            // the pebble edge, snowy in patches
+        else if (d === 2) color = r < 0.62 ? C.snow : r < 0.8 ? C.snow2 : [C.stone2, C.ballast][Math.floor(hash(i, j, 6) * 2)];
+        else if (pt) color = r < 0.28 ? C.snow : r < 0.5 ? C.snow2 : [C.stone, C.stone2, C.rock][Math.floor(hash(i, j, 6) * 3)]; // the rocky point
+        else color = cp < 0.14 ? C.snow2 : C.snow;                                                                         // the same cells as the snow quad
+      }
+      const vb0 = pos.length / 3;
+      quad([[x0, h, z1], [x1, h, z1], [x1, h, z0], [x0, h, z0]], [0, 1, 0], color);
+      if (sea) { // the water's record: where its colour lives, its base colour, where it is, how far in from the shore, how calm (the jetty's shade), the lights near it
+        const d = near(i, j, false), cx = x0 + 1, cz = z0 + 1;
+        let lamp = 0; for (const [lx, lz] of lamps) { const q = Math.hypot(lx - cx, lz - cz); if (q < 12) lamp += (1 - q / 12) ** 2; }
+        W.push(vb0 * 3, c.r, c.g, c.b, cx, cz, d, (d === 1 ? 0.35 : d === 2 ? 0.6 : 1) * calmAt(cx, cz), Math.min(1, lamp), Math.atan2(-(cz - lant[2]), cx - lant[0]), Math.hypot(cx - lant[0], cz - lant[2]));
+      }
+      for (const [nx, nz] of [[1, 0], [0, 1]]) {
+        const lo = H(i + nx, j + nz);
+        if (lo >= h) continue;
+        if (!hl) { // the sea's low bank
+          if (nx) quad([[x1, lo, z1], [x1, lo, z0], [x1, h, z0], [x1, h, z1]], [1, 0, 0], r < 0.5 ? C.stone2 : C.rim);
+          else quad([[x0, lo, z1], [x1, lo, z1], [x1, h, z1], [x0, h, z1]], [0, 0, 1], r < 0.5 ? C.stone2 : C.rim);
+          continue;
+        }
+        for (let y0 = lo; y0 < h;) { // a cliff face in strata
+          const y1 = Math.min(h, (Math.floor(y0 / 3) + 1) * 3), b = Math.floor(y0 / 3), lc = LAYER[(b + (hash(i, j, b + 20) < 0.28 ? 1 : 0) + 8) % LAYER.length];
+          if (nx) quad([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], [1, 0, 0], lc);
+          else quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1], lc);
+          y0 = y1;
+        }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    const colA = new THREE.Float32BufferAttribute(col, 3); colA.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('color', colA);
+    g.setIndex(idx);
+    const m = new THREE.Mesh(g, chunkMat);
+    m.castShadow = false; m.receiveShadow = true;
+    m.userData.water = { attr: colA, n: W.length / 11, w: new Float32Array(W) };
+    return m;
+  }
+  function buildSeaside(g, parts) {
+    const v = new Vox(); let beamAt = null;
+    const lm = (x, y, z, sx = 1, sy = 1, sz = 1, ry = 0, rx = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, 0, 'YXZ')), new THREE.Vector3(sx, sy, sz));
+    const lights = [], kinds = [], spillL = [], spillK = [], poolL = [], poolK = [], discs = [];
+    const light = (m, kind) => { lights.push(m); kinds.push(kind); };
+    const spill = (m, k = 1) => { spillL.push(m); spillK.push(k); };
+    const pool = (m, k = 1) => { poolL.push(m); poolK.push(k); };
+    const stone = (x, y, z) => ((x * 7 + z * 3 + y) & 3) === 0 ? C.stone2 : C.stone;
+    const snowAt = (x, z) => hash(x, z, 3) < 0.18 ? C.snow2 : C.snow;
+    const wp = (rx, ry) => Gf(SEA_XC + rx, ry).map(Math.round);
+    const cell = (x, z, col, h = 0.3) => parts.push(colorBox(2, h, 2, col, new THREE.Matrix4().makeTranslation(x + 1, h / 2, z + 1)));
+    // the station's windows: trimmed in cream, a dim lit pane (opaque), a small quiet pool on the snow. No wall wash.
+    const stWin = (z0, z1, y0, y1, xf) => {
+      for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) { v.del(xf, y, z); v.del(xf - 1, y, z); }
+      for (let z = z0 - 1; z <= z1 + 1; z++) for (const x of [xf, xf - 1]) { v.set(x, y0 - 1, z, C.cream); v.set(x, y1 + 1, z, C.cream); }
+      for (let y = y0; y <= y1; y++) for (const z of [z0 - 1, z1 + 1]) { v.set(xf, y, z, C.cream); v.set(xf - 1, y, z, C.cream); }
+      light(lm(xf - 0.7, (y0 + y1 + 1) / 2, (z0 + z1 + 1) / 2, 0.3, y1 - y0 + 1, z1 - z0 + 1), 6);
+      pool(lm(xf + 1 + 2, 0.35, (z0 + z1 + 1) / 2, z1 - z0 + 3, 4, 1, Math.PI / 2, -Math.PI / 2), 0.35);   // bright edge on the wall's foot, fading out over 4
+    };
+    // a hut's window (no trim, at least 3 wide), a lit pane; X in a +x wall (outer layer xf), Z in a +z wall (outer layer zf)
+    const winX = (z0, z1, y0, y1, xf, pl = true) => {
+      for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) { v.del(xf, y, z); v.del(xf - 1, y, z); }
+      light(lm(xf - 0.7, (y0 + y1 + 1) / 2, (z0 + z1 + 1) / 2, 0.3, y1 - y0 + 1, z1 - z0 + 1), 0);
+      if (pl) pool(lm(xf + 1 + 3, 0.35, (z0 + z1 + 1) / 2, z1 - z0 + 5, 6, 1, Math.PI / 2, -Math.PI / 2), 0.9);
+    };
+    const winZ = (x0, x1, y0, y1, zf, pl = true) => {
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { v.del(x, y, zf); v.del(x, y, zf - 1); }
+      light(lm((x0 + x1 + 1) / 2, (y0 + y1 + 1) / 2, zf - 0.7, x1 - x0 + 1, y1 - y0 + 1, 0.3), 0);
+      if (pl) pool(lm((x0 + x1 + 1) / 2, 0.35, zf + 1 + 3, x1 - x0 + 5, 6, 1, 0, -Math.PI / 2), 0.9);
+    };
+
+    /* ---- the covered station: ridge and track along z, open end at +z facing the arriving train ----
+       Outer 12 wide (x OX-6..OX+5), interior 8 wide and 12 high, walls 2 thick: stone base, boarding above. The track
+       runs down the middle. Seen from the camera (+x+z side) a ray through the open end only reaches the first 8 units
+       of depth (the far long wall's inner face, the floor), so a train deeper than that is hidden by the near wall. */
+    const OX = SEA_OX, OZ = SEA_OZ, XA = OX - 6, XB = OX + 5, ZA = OZ - SEA_LS, ZB = OZ - 1, WH = 12;
+    for (let y = 0; y < WH; y++) for (let x = XA; x <= XB; x++) for (let z = ZA; z <= ZB; z++) {
+      if (!(x <= XA + 1 || x >= XB - 1 || z >= ZB - 1 || z <= ZA + 1)) continue;
+      const corner = (x <= XA + 1 || x >= XB - 1) && (z >= ZB - 1 || z <= ZA + 1);
+      v.set(x, y, z, y < 3 ? stone(x, y, z) : y === WH - 1 ? C.cream : corner ? C.timber : (((x <= XA + 1 || x >= XB - 1) ? z : x) >> 1) & 1 ? C.timber2 : C.timber);
+    }
+    // the open end: an 8 x 11 opening between stone piers, a timber lintel over it
+    for (let x = OX - 4; x <= OX + 3; x++) for (let y = 0; y <= 10; y++) { v.del(x, y, ZB); v.del(x, y, ZB - 1); }
+    for (let y = 0; y <= 10; y++) for (const x of [XA, XA + 1, XB - 1, XB]) for (const z of [ZB, ZB - 1]) v.set(x, y, z, y < 11 ? stone(x, y, z + 3) : C.cream);
+    for (let x = OX - 5; x <= OX + 4; x++) for (const z of [ZB, ZB - 1]) v.set(x, 11, z, C.cream);
+    // the roof: solid, ridge along z, 45 degrees, thick snow over slate; the slate shows at the gable and the eaves
+    const RX0 = XA - 1, RX1 = XB + 1, dist = x => Math.min(x - RX0, RX1 - x);
+    for (let x = RX0; x <= RX1; x++) for (let z = ZA; z <= ZB; z++) {
+      const top = WH + dist(x), gable = z === ZB || z === ZA;
+      for (let y = WH; y <= top; y++) v.set(x, y, z, gable && y < top ? (hash(x, y, 4) < 0.16 ? C.snow2 : C.roofSlate) : y === top ? snowAt(x, z) : y === WH ? C.roofSlate : C.snow2);
+    }
+    // the porch: a canopy over the open end, 3 deep, held by one stone pier on the far (left) side and the wall on the
+    // near side, so nothing stands in front of the opening as the camera sees it
+    for (let x = XA; x <= XB; x++) for (let z = OZ; z <= OZ + 2; z++) { v.set(x, 11, z, C.roofSlate); v.set(x, 12, z, snowAt(x, z)); }
+    for (const x of [XA, XA + 1]) for (const z of [OZ + 1, OZ + 2]) for (let y = 0; y <= 10; y++) v.set(x, y, z, stone(x, y, z));
+    // the vent: a brick stack near the far end of the ridge, capped with snow (it puffs while the train waits)
+    const VZ = ZA + 14;
+    v.box(OX - 2, WH + 7, VZ - 2, OX + 1, WH + 10, VZ + 1, (x, y) => (hash(x, y, 9) < 0.3 ? C.stone2 : C.brick));
+    v.box(OX - 3, WH + 11, VZ - 3, OX + 2, WH + 11, VZ + 2, C.snow);
+    const vent = new THREE.Vector3(OX, WH + 13, VZ);
+    // warm high windows on the long wall facing the camera (+x)
+    for (let k = 0; k < 5; k++) stWin(OZ - 12 - 9 * k, OZ - 10 - 9 * k, 7, 10, XB);
+    // inside, seen through the open end: warm panes on the far wall's inner face, a floor, the buffers
+    light(lm(OX - 3.8, 6.5, OZ - 4.5, 0.3, 4, 3), 5); light(lm(OX - 3.8, 6.5, OZ - 10.5, 0.3, 4, 3), 5);   // dim
+    for (let x = OX - 4; x < OX + 4; x += 2) for (let z = ZA + 2; z < OZ + 3; z += 2) cell(x, z, hash(x, z, 2) < 0.3 ? C.stone2 : C.stone, 0.3);
+    v.box(OX - 3, 1, ZA + 2, OX + 2, 3, ZA + 3, C.post); v.box(OX - 3, 4, ZA + 2, OX + 2, 4, ZA + 3, C.red);   // the buffer stop
+    discs.push(lm(OX, 0.45, OZ - 7, 8, 12, 1, 0, -Math.PI / 2));                                               // a little warm on the floor inside the mouth
+    discs.push(lm(OX, 0.4, OZ + 6, 11, 11, 1, 0, -Math.PI / 2));                                               // and a small one outside on the track
+    light(lm(XA + 1, 9.5, OZ + 3.4, 2, 2, 2), 1); discs.push(lm(XA + 1, 0.4, OZ + 5, 8, 8, 1, 0, -Math.PI / 2));    // a lantern on the pier
+    light(lm(XB - 0.5, 9.5, OZ + 1.4, 2, 2, 2), 1);                                                                    // and one on the wall's end
+
+    /* ---- the lighthouse on its rocky point, upper right ---- */
+    {
+      const [lx, lz] = wp(54, 8), Hh = 26, R = (y) => 5.2 - 2.3 * y / Hh;
+      for (let dx = -13; dx <= 13; dx++) for (let dz = -13; dz <= 13; dz++) { // a mound of rock under it, a little uneven
+        const d = Math.hypot(dx + 0.5, dz + 0.5) + (hash(lx + dx, lz + dz, 11) - 0.5) * 3, hgt = Math.round(5.4 - d * 0.42);
+        for (let y = 0; y < hgt; y++) v.set(lx + dx, y, lz + dz, y === hgt - 1 && hash(lx + dx, lz + dz, 12) < 0.5 ? C.snow2 : hash(lx + dx, y, lz + dz) < 0.35 ? C.stone2 : hash(dx, lz + dz, y) < 0.5 ? C.rock : C.stone);
+      }
+      for (const [dx, dz, r, h] of [[10, -4, 3, 4], [-9, 6, 3, 3], [7, 9, 2.5, 3], [-4, -11, 3, 4], [12, 5, 2, 2]]) // boulders at the rim
+        for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) if (Math.hypot(a, b) <= r) for (let y = 0; y < Math.round(h - Math.hypot(a, b) * 0.5); y++)
+          v.set(lx + dx + a, y, lz + dz + b, y > h - 3 && hash(a, b, y) < 0.45 ? C.snow2 : hash(a, y, b) < 0.5 ? C.stone2 : C.rock);
+      const y0 = 5;
+      for (let y = 0; y < Hh; y++) {
+        const r = R(y);
+        for (let dx = -7; dx <= 7; dx++) for (let dz = -7; dz <= 7; dz++) if ((dx + 0.5) ** 2 + (dz + 0.5) ** 2 <= r * r)
+          v.set(lx + dx, y0 + y, lz + dz, y < 3 ? C.stone2 : (Math.floor((y - 3) / 5) & 1) ? C.red : C.cream);
+      }
+      const rg = R(Hh) + 2.4;                                                            // the gallery: a platform, 2 thick, with a stone-grey edge
+      for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) if ((dx + 0.5) ** 2 + (dz + 0.5) ** 2 <= rg * rg) { v.set(lx + dx, y0 + Hh, lz + dz, C.iron); v.set(lx + dx, y0 + Hh + 1, lz + dz, C.post); }
+      const ly = y0 + Hh + 2;                                                            // the lantern room: iron corner posts, a lit glass block between
+      for (const [a, b] of [[-3, -3], [2, -3], [-3, 2]]) v.box(lx + a, ly, lz + b, lx + a + 1, ly + 3, lz + b + 1, C.iron); // no post at the corner the camera looks at: the glass shows whole
+      light(lm(lx, ly + 2, lz, 7, 4, 7), 7); beamAt = [lx, ly + 2, lz];                  // the lantern (kind 7: it flares as the beam swings to the camera)
+      for (let k = 0; k < 5; k++) { const r = 5.2 - k; for (let dx = -6; dx <= 6; dx++) for (let dz = -6; dz <= 6; dz++) if ((dx + 0.5) ** 2 + (dz + 0.5) ** 2 <= r * r) v.set(lx + dx, ly + 4 + k, lz + dz, k === 4 ? C.snow : C.red); }
+      v.box(lx - 1, ly + 9, lz - 1, lx, ly + 10, lz, C.gold);
+      discs.push(lm(lx, 5.2, lz + 1, 20, 20, 1, 0, -Math.PI / 2));                      // a warm pool round the foot at night
+    }
+
+    /* ---- the cliffs' dressing: a few pines on top, boulders and a pale ring at the foot (the headland itself is the coast mesh) ---- */
+    {
+      const pine = (x, z, y0, k = 3) => {
+        v.box(x - 1, y0, z - 1, x, y0 + 2, z, C.trunk);
+        for (let t = 0; t < k; t++) { const r = k + 1 - t, yy = y0 + 3 + t * 3; v.box(x - r, yy, z - r, x + r - 1, yy + 1, z + r - 1, (xx, y, zz) => (hash(xx, zz, 17) < 0.4 ? C.pine : C.pine2)); v.box(x - r + 1, yy + 2, z - r + 1, x + r - 2, yy + 2, z + r - 2, C.snow); }
+        v.box(x - 1, y0 + 3 + k * 3, z - 1, x, y0 + 4 + k * 3, z, C.pine2); v.box(x - 1, y0 + 5 + k * 3, z - 1, x, y0 + 5 + k * 3, z, C.snow);
+      };
+      const capH = (rx, sy) => { const c = cliffAt(rx, sy); return c; };
+      for (const [rx, sy, k] of [[30, 38, 3], [27, 52, 2], [34, 56, 3], [24, 46, 2]]) { // on the cap, inside its edge
+        const [x, z] = wp(rx, sy), h = capH(rx, sy);
+        if (h >= 12) pine(x, z, h, k);
+      }
+      const boulder = (x, z, r, h) => { for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) if (Math.hypot(a, b) <= r) for (let y = SEA_Y; y < SEA_Y + Math.round(h - Math.hypot(a, b) * 0.6); y++)
+        v.set(x + a, y, z + b, y > SEA_Y + h - 3 && hash(a, b, y) < 0.4 ? C.snow2 : hash(a, y, b) < 0.5 ? C.stone2 : C.rock); };
+      for (const [sy, d, r, h] of [[26, 3, 3, 6], [31, 3, 2.5, 5], [38, 4, 3, 6], [46, 3, 2.5, 5]]) { const [x, z] = wp(shoreRel(sy) + d, sy); boulder(x, z, r, h); }   // at the foot, just off the shore
+    }
+
+    /* ---- the fishing village: weathered shanties and huts below the track, round the jetty's landward end ---- */
+    const WC = { blue: [C.hutBlue, C.hutBlue2, C.barn3], red: [C.hutRed, C.hutRed2, C.barn2], ochre: [C.ochre, C.ochre2, C.barn3], grey: [C.barn, C.barn2, C.barn3], log: null };
+    const boardsOf = (wc, sd) => wc ? (x, y, z) => { const a = hash(x + z, y >> 2, sd); return a < 0.2 ? wc[2] : ((x * 3 + z) & 1) ? wc[0] : wc[1]; } : (x, y) => (((y >> 1) & 1) ? C.timber : C.timber2);
+    // a snow roof over x0..x1, z0..z1 from y = wy: 'gz' ridge along z, 'gx' ridge along x, 'sx'/'sz' one slope falling toward +x / +z. pitch: rise per step across.
+    const roof = (x0, z0, x1, z1, wy, kind, pitch, sd, end) => {
+      const a0 = x0 - 1, a1 = x1 + 1, b0 = z0 - 1, b1 = z1 + 1;
+      for (let x = a0; x <= a1; x++) for (let z = b0; z <= b1; z++) {
+        const top = wy + Math.floor(pitch * (kind === 'gz' ? Math.min(x - a0, a1 - x) : kind === 'gx' ? Math.min(z - b0, b1 - z) : kind === 'sx' ? (a1 - x) : (b1 - z))) + (kind[0] === 's' ? 1 : 0);
+        const gable = kind === 'gz' ? (z === b0 || z === b1) : kind === 'gx' ? (x === a0 || x === a1) : false;
+        for (let y = wy; y <= top; y++) v.set(x, y, z, gable && y < top - 1 ? end(x, y, z) : y === top ? (hash(x, z, sd) < 0.2 ? C.roofSlate : snowAt(x, z)) : y === top - 1 && hash(x, z, sd + 1) < 0.45 ? C.snow2 : C.roofSlate);
+      }
+    };
+    // a hut: x0,z0 the low corner, w along x, d along z, wh the wall height above its floor. o: col, sd, roof, pitch, stilts, door [face, offset], pipe [x, z, top]
+    const hut = (x0, z0, w, d, wh, o) => {
+      const x1 = x0 + w - 1, z1 = z0 + d - 1, col = boardsOf(WC[o.col], o.sd || 5), by = o.stilts ? 4 : 2, wy = by + wh;
+      if (o.stilts) {
+        for (let px = x0; px <= x1 - 1; px += Math.max(2, Math.floor((w - 2) / 2))) for (const pz of [z0, z1 - 1]) v.box(px, -3, pz, px + 1, by - 3, pz + 1, C.post);
+        v.box(x0 - 1, by - 2, z0 - 1, x1 + 1, by - 1, z1 + 1, C.timber2);                       // the floor, 2 thick, a little wider than the walls
+      } else v.box(x0, 0, z0, x1, 1, z1, stone);
+      for (let y = by; y < wy; y++) for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++)
+        if (x < x0 + 2 || x > x1 - 2 || z < z0 + 2 || z > z1 - 2) v.set(x, y, z, col(x, y, z));
+      roof(x0, z0, x1, z1, wy, o.roof, o.pitch || 1, o.sd || 5, (x, y, z) => col(x, y, z));
+      if (o.door) { const [f, off] = o.door; for (let t = 0; t < 3; t++) for (let y = by; y < by + 5; y++) for (const q of [0, 1]) { if (f === 'z') v.set(x0 + off + t, y, z1 - q, C.timber); else v.set(x1 - q, y, z0 + off + t, C.timber); } }
+      if (o.pipe) { const [px, pz, top] = o.pipe; v.box(px, wy, pz, px + 1, wy + top, pz + 1, C.iron); v.box(px - 1, wy + top + 1, pz - 1, px + 2, wy + top + 1, pz + 2, C.snow); }
+      return { x1, z1, by, wy };
+    };
+    // the places, as screen positions from the view's centre (to adjust by eye); each returns its world corner
+    const spot = (rx, sy, w, d) => { const [cx, cz] = wp(rx, sy); return [cx - (w >> 1), cz - (d >> 1)]; };
+    // Christmas: a 2 x 2 wreath on a door (green, a red bow), and fairy lights hung evenly under the front eave (bulbs 1 voxel, 3 apart)
+    let bulbN = 0;
+    const bulb = (x, y, z, c) => { const i = bulbN++; light(lm(Math.floor(x) + 0.5, Math.floor(y) + 0.5, Math.floor(z) + 0.5, 1, 1, 1), 10 + 10 * (c === undefined ? i % 5 : c) + (i * 3) % 10); };   // 1 voxel, like the village's
+    const wreath = (h, x0, z0, off, face) => {
+      const y = h.by + 2;
+      for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
+        const c = a === 1 && b === 0 ? C.red : C.elfGreen;
+        if (face === 'z') v.set(x0 + off + 0 + a, y + b, h.z1 + 1, c); else v.set(h.x1 + 1, y + b, z0 + off + a, c);
+      }
+    };
+    const eaveX = (h, z0, z1) => { for (let z = z0 + 1; z <= z1 - 2; z += 3) bulb(h.x1 + 2, h.wy - 1, z + 1); };   // along the +x eave
+    const eaveZ = (h, x0, x1) => { for (let x = x0 + 1; x <= x1 - 2; x += 3) bulb(x + 1, h.wy - 1, h.z1 + 2); };   // along the +z eave
+    const HUTS = {};
+    {
+      // the log cabin, moved down into the village: ridge along z, door on the +z end, a stone chimney
+      let [x0, z0] = spot(-38, -32, 14, 17);
+      let h = hut(x0, z0, 14, 17, 6, { col: 'log', roof: 'gz', pitch: 1, sd: 31, door: ['z', 5] });
+      winX(z0 + 5, z0 + 8, h.by + 1, h.by + 4, x0 + 13); winZ(x0 + 2, x0 + 5, h.by + 1, h.by + 4, z0 + 16);
+      v.box(x0 + 3, h.wy + 2, z0 + 3, x0 + 4, h.wy + 10, z0 + 4, (x, y) => (hash(x, y, 9) < 0.3 ? C.stone2 : C.brick)); v.box(x0 + 2, h.wy + 11, z0 + 2, x0 + 5, h.wy + 11, z0 + 5, C.snow);
+      wreath(h, x0, z0, 5, 'z'); eaveX(h, z0, z0 + 16); HUTS.cabin = { x1: h.x1, z0, wy: h.wy };
+      // the blue boathouse: ridge along z, a big door on the +z end, a stovepipe
+      [x0, z0] = spot(-16, -40, 12, 17);
+      h = hut(x0, z0, 12, 17, 7, { col: 'blue', roof: 'gz', pitch: 0.8, sd: 41, door: ['z', 4], pipe: [x0 + 3, z0 + 3, 9] });
+      winX(z0 + 6, z0 + 9, h.by + 2, h.by + 5, x0 + 11);
+      wreath(h, x0, z0, 4, 'z'); eaveX(h, z0, z0 + 16);
+      // the red shanty, ridge along x, a lean-to on its +x side
+      [x0, z0] = spot(-12, -20, 10, 11);
+      h = hut(x0, z0, 10, 11, 6, { col: 'red', roof: 'gx', pitch: 1, sd: 51, door: ['z', 4], pipe: [x0 + 6, z0 + 2, 8] });
+      winX(z0 + 4, z0 + 7, h.by + 1, h.by + 4, x0 + 9, false);
+      winZ(x0 + 1, x0 + 2, h.by + 1, h.by + 4, z0 + 10, false);
+      wreath(h, x0, z0, 4, 'z'); eaveZ(h, x0, x0 + 9); HUTS.red = { x1: h.x1, z1: h.z1, wy: h.wy };
+      const lean = hut(x0 + 10, z0 + 1, 6, 8, 5, { col: 'grey', roof: 'sx', pitch: 0.7, sd: 53 });
+      winX(z0 + 4, z0 + 6, lean.by + 1, lean.by + 3, x0 + 15);
+      // the ochre shack, a single slope, up-left of the others
+      [x0, z0] = spot(-52, -14, 10, 10);
+      h = hut(x0, z0, 10, 10, 6, { col: 'ochre', roof: 'sx', pitch: 0.45, sd: 61, door: ['z', 4], pipe: [x0 + 2, z0 + 2, 7] });
+      winX(z0 + 4, z0 + 6, h.by + 1, h.by + 4, x0 + 9);
+      wreath(h, x0, z0, 4, 'z'); eaveX(h, z0, z0 + 9);
+      // one on stilts at the water's edge of the cove
+      [x0, z0] = spot(22, -17, 11, 11);
+      h = hut(x0, z0, 11, 11, 6, { col: 'grey', roof: 'gz', pitch: 1, sd: 71, stilts: true, door: ['z', 4], pipe: [x0 + 2, z0 + 2, 9] });
+      winX(z0 + 4, z0 + 6, h.by + 1, h.by + 4, x0 + 10, false);
+      v.box(x0 + 3, h.by - 2, z0 + 11, x0 + 6, h.by - 1, z0 + 15, C.timber);                       // a landing in front of the door
+      wreath(h, x0, z0, 4, 'z'); eaveX(h, z0, z0 + 10);
+    }
+
+    // one gentle swag of small lights from the red shanty's front eave to the cabin's, over the path: bulbs only, no string, 3 apart
+    {
+      const A = [HUTS.red.x1 + 2, HUTS.red.wy - 1, HUTS.red.z1 + 2], B = [HUTS.cabin.x1 + 2, HUTS.cabin.wy - 1, HUTS.cabin.z0 + 1];
+      const len = Math.hypot(B[0] - A[0], B[2] - A[2]), n = Math.round(len / 3);
+      for (let i = 1; i < n; i++) { const f = i / n; bulb(A[0] + (B[0] - A[0]) * f, A[1] - 4 * 4 * f * (1 - f) + 0.5, A[2] + (B[2] - A[2]) * f); }   // sags 4 at the middle
+    }
+
+    const vd = new Vox(), vb = new Vox();   // the dinghy and the fishing boat, meshes of their own
+    let fishP = [0, 0, 0], dingP = [0, 0, 0]; const fishL = [0, 0];   // the boats' pivots, and the range of the fishing boat's lights
+    /* ---- the fishing jetty, the main feature: along +x (down-right) out into the cove, on posts, with a T head ---- */
+    const [jx, jz] = wp(8, -28), JL = 36, W0 = jz - 4, W1 = jz + 3, E = jx + JL;   // deck 8 wide (z W0..W1), 36 long; E is its end
+    {
+      for (let x = jx; x < E; x++) for (let z = W0; z <= W1; z++) for (let y = 0; y <= 1; y++) v.set(x, y, z, (z <= W0 + 1 || z >= W1 - 1) ? C.timber2 : ((x >> 1) & 1) ? C.straw : C.sack);
+      for (let x = E - 6; x < E; x++) for (let z = W0 - 6; z <= W1 + 6; z++) for (let y = 0; y <= 1; y++) v.set(x, y, z, ((x >> 1) & 1) ? C.straw : C.sack);   // the T head: 6 thick, 20 long
+      for (let x = jx + 2; x < E - 6; x += 6) for (const z of [W0, W1 - 1]) v.box(x, -3, z, x + 1, -1, z + 1, C.post);
+      for (const x of [E - 5, E - 3]) for (const z of [W0 - 6, W0 - 1, W1, W1 + 5]) v.box(x, -3, z, x + 1, -1, z + 1, C.post);
+      // lanterns: a slim brown post 2 x 2 and 5 high with a small lit 2 x 2 x 2 square on top, as bright as a hut window (kind 0); no cap,
+      // no arm. A soft pool on the planking beneath
+      const lantern = (x, z) => {
+        v.box(x, 2, z, x + 1, 6, z + 1, C.timber2);                                // the post
+        light(lm(x + 1, 7, z + 1, 2, 2, 2), 0);                                    // the lantern
+        discs.push(lm(x + 1, 2.12, z + 1, 5, 5, 1, 0, -Math.PI / 2));             // a small soft pool on the planking
+      };
+      lantern(jx + 3, W0 + 1); lantern(E - 4, W0 - 3);
+      // the head's front edge: three bollards (2 x 2 x 3, a rope-coloured cap) at its two corners and its middle
+      for (const z of [W0 - 6, jz - 1, W1 + 5]) { v.box(E - 3, 2, z, E - 2, 4, z + 1, C.post); v.box(E - 3, 5, z, E - 2, 5, z + 1, C.sack); }
+      // one clump on the far side near the shore end (barrels and pots), the rest of the planking left open. All at least 2 voxels across
+      const barrel = (x, z) => { v.box(x, 2, z, x + 2, 5, z + 2, C.timber2); v.box(x, 3, z, x + 2, 3, z + 2, C.iron); v.box(x, 6, z, x + 2, 6, z + 2, C.timber); };
+      const pot = (x, z) => { v.box(x, 2, z, x + 3, 3, z + 2, C.timber2); v.box(x + 1, 4, z, x + 2, 4, z + 2, C.timber); v.box(x, 2, z, x + 3, 2, z, C.iron); };
+      barrel(jx + 11, W0 + 1); barrel(jx + 14, W0 + 1); barrel(jx + 12, W0 + 4); pot(jx + 17, W0 + 1); pot(jx + 17, W0 + 4);
+      // fairy lights on the jetty: short rail posts along both edges of the walkway and at the head's ends, a bulb on each
+      for (let x = jx + 7; x < E - 7; x += 4) { const z = (x - jx) % 8 === 7 ? W0 : W1 - 1; v.box(x, 2, z, x + 1, 5, z + 1, C.timber); bulb(x + 1, 7, z + 1); }   // alternating sides, 4 apart
+      // the boats are their own meshes (round 2: they bob and roll; their bulbs follow). vd: the dinghy, vb: the fishing boat; pivots at each hull's middle
+      // two rowing boats moored alongside, clear of the deck with water showing all round: 14 long, 6 wide, afloat (waterline SEA_Y), seats and oars
+      const boat = (bx, bz, hull, trim) => {
+        for (let k = 0; k < 14; k++) {
+          const hw = Math.min(3, 1 + Math.min(k, 13 - k));
+          for (let z = bz - hw; z < bz + hw; z++) {
+            const rim = z === bz - hw || z === bz + hw - 1 || k === 0 || k === 13;
+            vd.set(bx + k, SEA_Y, z, C.timber2);
+            if (rim) { vd.set(bx + k, SEA_Y + 1, z, trim); vd.set(bx + k, SEA_Y + 2, z, hull); }
+          }
+        }
+        for (const k of [3, 7]) vd.box(bx + k, SEA_Y + 1, bz - 2, bx + k + 1, SEA_Y + 1, bz + 1, C.timber);   // seats, 2 wide
+      };
+      boat(jx + 21, W1 + 11, C.hutBlue, C.cream); dingP = [jx + 21 + 7, SEA_Y, W1 + 11];   // one dinghy only: the second, red-rimmed one lay on the shore and read as a brown oval
+      // the fishing boat, moored off the head: 22 long, 9 wide, a wheelhouse, a short mast and a line of lights from its top down to bow and stern
+      fishL[0] = lights.length;
+      {
+        const FL = 22, [cbx, bz] = wp(50, -13), bx = cbx - 11, hwMax = 4.5;
+        fishP = [cbx, SEA_Y, bz];
+        for (let k = 0; k < FL; k++) {
+          const hw = Math.min(hwMax, 1.5 + Math.min(k * 0.9, (FL - 1 - k) * 1.5)) | 0 || 1;
+          const up = k >= FL - 4 ? 1 : 0;   // a raised bow
+          for (let z = bz - hw; z < bz + hw; z++) {
+            const rim = z === bz - hw || z === bz + hw - 1 || k === 0 || k === FL - 1;
+            vb.set(bx + k, SEA_Y, z, C.timber2); vb.set(bx + k, SEA_Y + 1, z, C.timber2);
+            if (rim) { for (let y = SEA_Y + 2; y <= SEA_Y + 3 + up; y++) vb.set(bx + k, y, z, y === SEA_Y + 2 ? C.cream : C.hutRed); }
+          }
+        }
+        // the deck, and a wheelhouse aft, 6 long, 6 wide, a lit window on the camera's side (+x end faces the camera? the side is +z)
+        for (let k = 1; k < FL - 1; k++) for (let z = bz - 3; z < bz + 3; z++) if (k < FL - 1) vb.set(bx + k, SEA_Y + 2, z, C.timber);
+        vb.box(bx + 3, SEA_Y + 3, bz - 3, bx + 8, SEA_Y + 8, bz + 2, C.hutBlue); vb.box(bx + 2, SEA_Y + 9, bz - 4, bx + 9, SEA_Y + 10, bz + 3, C.snow);
+        for (let y = SEA_Y + 5; y <= SEA_Y + 7; y++) for (let x = bx + 4; x <= bx + 7; x++) { vb.del(x, y, bz + 2); }
+        light(lm(bx + 6, SEA_Y + 6.5, bz + 1.8, 4, 3, 0.3), 0);
+        // the mast: 2 x 2, 14 high, a bulb at its top; lights run down to the bow and the stern, one every 4 along
+        const mx = bx + 12, mt = SEA_Y + 19;
+        vb.box(mx, SEA_Y + 3, bz - 1, mx + 1, mt, bz, C.post); vb.box(mx - 1, mt + 1, bz - 2, mx + 2, mt + 1, bz + 1, C.snow);
+        bulb(mx + 1, mt + 3, bz);
+        for (const end of ['bow', 'stern']) for (let i = 1; i <= 7; i++) {
+          const f = i / 7.4, lx = mx + 1 + (end === 'bow' ? 1 : -1) * Math.round(f * (end === 'bow' ? FL - 3 - 12 : 11)), ly = (mt + 2) - f * ((mt + 2) - (SEA_Y + (end === 'bow' ? 6 : 9)));
+          bulb(lx, ly, bz);
+        }
+        for (const k of [3, 7, 11, 15, 19]) { const hw = Math.min(hwMax, 1.5 + Math.min(k * 0.9, (FL - 1 - k) * 1.5)) | 0 || 1; bulb(bx + k, SEA_Y + 4, bz + hw - 1); }   // along the gunwale on the camera's side
+      }
+      fishL[1] = lights.length;
+    }
+
+    /* ---- Christmas dressing: the village's market tree (shared needles, bulbs and star) in open snow, dressed at its foot with pots, rope and floats ---- */
+    const [tx, tz] = wp(3, -2);
+    {
+      light(lm(tx, TREE.starY, tz, 2, 2, 2), 3);                                          // the same lit star, day and night
+      // a ring of small pots (2 x 2 x 2, green and brown), a rope coil and a few red and cream floats, all kept low and clear of the needles
+      const pots = [[9, 1, 0], [6, 7, 1], [-3, 9, 0], [-9, 2, 1], [-5, -7, 0], [4, -8, 1]];
+      for (const [dx, dz, brown] of pots) {
+        const x = tx + dx, z = tz + dz;
+        v.box(x, 0, z, x + 1, 1, z + 1, brown ? C.timber : C.giftGreen);
+        light(lm(x + 1, 2.5, z + 1, 2, 1, 2), 8);                                     // a warm lit top, so the pots show at night
+      }
+      // the rope coil: a flat ring two voxels wide, one high, in the straw colour, with the snow showing through its middle
+      for (let x = 0; x < 6; x++) for (let z = 0; z < 6; z++) {
+        const hole = x >= 2 && x <= 3 && z >= 2 && z <= 3;
+        if (!hole && !((x === 0 || x === 5) && (z === 0 || z === 5))) v.set(tx + 3 + x, 0, tz - 6 + z, C.straw);
+      }
+      v.box(tx + 3, 1, tz - 4, tx + 4, 1, tz - 3, C.straw);
+      // floats
+      const floats = [[8, 4, C.red], [0, 9, C.cream], [-9, -3, C.red], [1, -8, C.cream]];
+      for (const [dx, dz, c] of floats) v.box(tx + dx, 0, tz + dz, tx + dx + 1, 1, tz + dz + 1, c);
+      discs.push(lm(tx, 0.45, tz, 30, 30, 1, 0, -Math.PI / 2));   // a warm soft pool on the snow round its foot at night
+    }
+
+    const mesh = v.mesh(chunkMat);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    g.add(mesh);
+    // the sea's own quiet: the water's colours drift (see seaMotion), shaded to nothing under the jetty and soft near the shore; the boats are meshes of their own
+    const lampPts = []; lights.forEach((m, i) => { const y = m.elements[13]; if (y > 2 && y < 24 && (kinds[i] === 0 || kinds[i] >= 10)) lampPts.push([m.elements[12], m.elements[14]]); });
+    const calmAt = (x, z) => (x > jx - 2 && x < E + 3 && z > W0 - 8 && z < W1 + 8) ? 0 : (x > jx - 2 && x < E + 3 && z > W0 - 12 && z < W1 + 12) ? 0.5 : 1;
+    const coast = coastMesh(calmAt, lampPts, beamAt); g.add(coast);
+    const boats = [[fishP, vb, fishL[0], fishL[1], 0], [dingP, vd, 0, 0, 2.1]].map(([p, vx, l0, l1, ph]) => {
+      const grp = new THREE.Group(), bm = vx.mesh(chunkMat); bm.castShadow = true; bm.receiveShadow = true; bm.position.set(-p[0], -p[1], -p[2]);
+      grp.position.set(p[0], p[1], p[2]); grp.add(bm); g.add(grp);
+      const base = []; for (let i = l0; i < l1; i++) base.push(lights[i].clone());
+      return { grp, p, l0, l1, ph, base };
+    });
+    const treeMesh = new THREE.Mesh(TREE.geo, TREE.mat); treeMesh.position.set(tx - TREE.px, 0, tz - TREE.pz); g.add(treeMesh);
+    const tOff = new THREE.Matrix4().makeTranslation(tx - TREE.px, 0, tz - TREE.pz), tFair = new THREE.InstancedMesh(fairy.geometry, fairy.material, TREE.fairy.length);
+    TREE.fairy.forEach((m, i) => { tFair.setMatrixAt(i, m.clone().premultiply(tOff)); tFair.setColorAt(i, DARK); });
+    tFair.frustumCulled = false; g.add(tFair);
+    const lampM = new THREE.InstancedMesh(wsBox, seaLampMat, lights.length);
+    lights.forEach((m, i) => { lampM.setMatrixAt(i, m); lampM.setColorAt(i, DARK); });
+    lampM.frustumCulled = false; g.add(lampM);
+    const poolMesh = new THREE.InstancedMesh(windows.geometry, wsPoolMat, poolL.length);
+    poolL.forEach((m, i) => { poolMesh.setMatrixAt(i, m); poolMesh.setColorAt(i, DARK); });
+    poolMesh.frustumCulled = false; g.add(poolMesh);
+    const discMesh = instanced(windows.geometry, wsDiscMat, discs); discMesh.instanceColor = null; g.add(discMesh);
+    const beamMesh = new THREE.InstancedMesh(windows.geometry, beamMat, 1), haloMesh = new THREE.InstancedMesh(windows.geometry, haloMat, 1);
+    for (const m of [beamMesh, haloMesh]) { m.setColorAt(0, DARK); m.frustumCulled = false; m.visible = false; m.renderOrder = 2; g.add(m); }
+    sea = { tree: { mesh: tFair, d: TREE.fairyD }, water: coast.userData.water, boats, lampM, kinds, spillMesh: null, poolMesh, spillK, poolK, nSpill: 0, nPool: poolL.length, beam: { mesh: beamMesh, halo: haloMesh, x: beamAt[0], y: beamAt[1], z: beamAt[2] } };
+    for (let k = 0; k < WS_PUFFS; k++) vent.toArray(puffO, (nHouse + STEAM + k) * 3);
+    g.userData.sea = true;
+  }
+
+  function buildChunk(i) {
+    const g = new THREE.Group(), x0 = X0(i), x1 = x0 + CHUNK, parts = [];
+    const sea = trip.kind === 'seaside';
+    g.userData.line = sea ? 'seaside' : 'workshop';   // the line this chunk's track and trees were laid against
+    const s0 = sAt(x0), s1 = sea ? Math.min(sAt(x1), SEA_STOP + 12) : sAt(x1); // the seaside's line ends at the buffers
+    for (let s = s0; s < s1; s += 3) parts.push(part(s + 1.5, 0, 0.2, 3.4, 0.4, 7, C.ballast));
+    for (let s = Math.ceil((s0 - 2) / 4) * 4 + 2; s < s1; s += 4) parts.push(part(s, 0, 0.5, 2, 0.4, 6, C.timber));
+    if (!sea && TRIP_B >= x0 && TRIP_B < x1) buildWorkshop(g, parts); // Santa's workshop at the stop
+    if (sea && SEA_XC >= x0 && SEA_XC < x1) buildSeaside(g, parts);   // the coast
+    if (parts.length) {
+      const track = new THREE.Mesh(mergeGeometries(parts), chunkMat);
+      track.receiveShadow = true; track.castShadow = false;
+      g.add(track);
+    }
+    for (const p of parts) p.dispose();
+    // trees: woods in uneven clumps with open clearings and one dead stand per stretch; sparse in the scene.
+    // The line and a band in front of it are kept clear.
+    const plan = plantChunk(i), mats = TREE_TIERS.map(() => []), dead = DEAD_GEO.map(() => []);
+    // turned in 90 degree steps, by position, so neighbours don't match
+    const turn = (x, z, sd) => Math.floor(hash(Math.floor(x * 8), Math.floor(z * 8), sd) * 4) * Math.PI / 2;
+    for (const [k, x, z] of plan.pines) mats[k].push(new THREE.Matrix4().makeRotationY(turn(x, z, 48)).setPosition(x, 0, z));
+    for (const [k, x, z] of plan.dead) dead[k].push(new THREE.Matrix4().makeRotationY(turn(x, z, 49)).setPosition(x, 0, z));
+    const addTrees = (geo, list) => {
+      if (!list.length) return;
+      const im = instanced(geo, treeShapeMat, list);
+      // the trip's trees cast no shadows (the woods would double the cost of the shadow pass). A chunk's trees are
+      // culled as a whole when off screen, so the chunks preloaded either side of the view cost nothing to draw.
+      im.instanceColor = null; im.castShadow = false; im.receiveShadow = true;
+      im.computeBoundingSphere(); im.frustumCulled = true;
+      g.add(im);
+    };
+    mats.forEach((m, k) => addTrees(TREE_GEO[k], m));
+    dead.forEach((m, k) => addTrees(DEAD_GEO[k], m));
+    travel.add(g);
+    chunks.set(i, g);
+  }
+  function dropChunk(i) {
+    const g = chunks.get(i);
+    if (g.userData.ws) ws = null;
+    if (g.userData.sea) sea = null;
+    g.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh) o.geometry.dispose(); }); // tree shapes are shared: kept
+    travel.remove(g);
+    chunks.delete(i);
+  }
+  // how far the view's centre may be from the village before the village is off screen: its own reach (330 with the usual 4:3 view) or, in a wider window, 200 plus half the view
+  let viewHalf = 80;
+  const villageReach = () => Math.max(330, 200 + viewHalf);
+  function runTrip(dt) {
+    bedEnds();
+    if (trip.active) { // the view follows the loco, from the village to its copy one loop on
+      let target = Math.min(TRIP_L, Math.max(0, trackFrame(train.a).X));
+      // the seaside: the view settles on the coast before the train reaches the station (eased, from 70 to 20 units
+      // short of it), and stays there until the train has come out again
+      if (trip.kind === 'seaside') target += (SEA_XC - target) * smooth(SEA_XC - 70, SEA_XC - 20, target);
+      trip.camX += (target - trip.camX) * Math.min(1, dt * 1.2);
+      setVillage(trip.camX > TRIP_L / 2 ? TRIP_L : 0); // swapped while it's far off screen (the scene in between)
+    }
+    const moved = pan(false);
+    // hide the village while it's off screen; its lights stay (the light count is part of every shader, and
+    // changing it mid-glide would recompile them all)
+    const show = Math.abs(trip.shownX - trip.villageX) < villageReach();
+    if (show !== trip.villageShown) { trip.villageShown = show; for (const o of village.children) if (!o.isLight && !o.userData.bedEnd) o.visible = show; bedEnds(); }
+    // load chunks near the screen (one per frame, so nothing hitches), drop far ones
+    let built = false;
+    for (let i = 0; i < NCH; i++) {
+      const d = Math.abs(X0(i) + CHUNK / 2 - trip.shownX), has = chunks.has(i);
+      if (!has && d < 290 && !built && chunkWanted(i)) { buildChunk(i); built = true; }
+      else if (has && d > 360) dropChunk(i);
+    }
+    return moved;
+  }
+  /* ---------- the seaside's water (round 2): the sea's colours drift, a foam line breathes along the shore, the boats bob ----------
+     No shader work: the coast's top faces carry vertex colours, and a few times a second those are re-written from preallocated
+     records (three broad, slow bands; a foam blend on the cells beside the shore; a faint warm hint of the beam and the lamps at
+     night). The boats are meshes of their own: a rise and fall of one voxel over 6 s and a slight roll, their bulbs' matrices following. */
+  const FOAM = new THREE.Color(0xb4cfe0), bobM = new THREE.Matrix4(), bobR = new THREE.Matrix4(), bobT = new THREE.Matrix4();
+  const TAU = Math.PI * 2;
+  let waterTick = 0;
+  function seaMotion(t) {
+    const T = elapsed;
+    for (const b of sea.boats) {   // 6 s a cycle, a roll of ~1 degree on its own beat
+      const ph = T * (Math.PI * 2 / 6) + b.ph;
+      b.grp.position.y = b.p[1] - 0.25 + 0.5 * Math.sin(ph); b.grp.rotation.x = 0.018 * Math.sin(ph * 0.83 + 1.1);
+      if (b.l1 > b.l0) {
+        bobM.makeTranslation(b.p[0], b.grp.position.y, b.p[2]).multiply(bobR.makeRotationX(b.grp.rotation.x)).multiply(bobT.makeTranslation(-b.p[0], -b.p[1], -b.p[2]));
+        for (let i = b.l0; i < b.l1; i++) sea.lampM.setMatrixAt(i, bobT.multiplyMatrices(bobM, b.base[i - b.l0]));
+        sea.lampM.instanceMatrix.needsUpdate = true;
+      }
+    }
+    if (waterTick++ % 3) return;
+    const { attr, n, w } = sea.water, A = attr.array, L = beamLevel(t), night = lampOn;
+    const ba = beamHold !== null ? beamHold : still ? 0 : T * (Math.PI * 2 / BEAM_TURN);
+    for (let i = 0, o = 0; i < n; i++, o += 11) {
+      const x = w[o + 4], z = w[o + 5], d = w[o + 6], amp = w[o + 7];
+      const s = 0.6 * Math.sin(0.2 * x + 0.11 * z - 0.1 * T) + 0.4 * Math.sin(0.07 * x - 0.16 * z - 0.07 * T + 1.3);   // broad bands, ~30 and ~50 units across, drifting about half a unit a second
+      const m = 1 + 0.1 * amp * s;
+      let fw = 0;
+      if (d < 3) { const f = Math.sin(0.78 * T + x * 0.06 + z * 0.045); fw = d === 1 ? 0.3 + 0.25 * f : 0.4 * Math.max(0, f); }   // an 8 s breath: the near cells hold foam, the next row takes it on the swell
+      let r = w[o + 1] * m, g = w[o + 2] * m, b = w[o + 3] * m;
+      if (fw) { r += (FOAM.r - r) * fw; g += (FOAM.g - g) * fw; b += (FOAM.b - b) * fw; }
+      const lw = w[o + 8] * night * 0.025; r += lw; g += lw * 0.7; b += lw * 0.3;   // the lamps' faint warmth on the water (the weight is 0..1)
+      if (L > 0.003 && amp > 0) { let df = (w[o + 9] - ba) % TAU; if (df > Math.PI) df -= TAU; else if (df < -Math.PI) df += TAU; if (df < 0) df = -df; if (df < 0.2 && w[o + 10] < BEAM_L) { const bw = (1 - df / 0.2) ** 2 * (1 - w[o + 10] / BEAM_L) * L * 0.07; r += bw; g += bw * 0.8; b += bw * 0.35; } }
+      // the guard: no channel above 1, and none more than 0.15 over the cell's own base colour, whatever the terms add up to
+      const c1 = w[o + 1] + 0.15, c2 = w[o + 2] + 0.15, c3 = w[o + 3] + 0.15;
+      if (r > c1) r = c1; if (g > c2) g = c2; if (b > c3) b = c3;
+      const k = w[o];
+      for (let v = 0; v < 12; v += 3) { A[k + v] = r; A[k + v + 1] = g; A[k + v + 2] = b; }
+    }
+    attr.needsUpdate = true;
+  }
   /* ---------- smoke and steam ---------- */
-  const PUFFS = 8, STEAM = 10, nHouse = chimneys.length * PUFFS, nPuffs = nHouse + STEAM;
+  const PUFFS = 8, STEAM = 10, nHouse = chimneys.length * PUFFS, nPuffs = nHouse + STEAM + WS_PUFFS;
   const puffO = new Float32Array(nPuffs * 3);
   for (let i = 0; i < nHouse; i++) chimneys[(i / PUFFS) | 0].toArray(puffO, i * 3);
   const smokeGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -740,11 +1936,18 @@ export function buildVillage(world) {
   };
   const smoke = new THREE.InstancedMesh(smokeGeo, smokeMat, nPuffs);
   smoke.frustumCulled = false;
-  world.add(smoke);
-  const puffLife = i => (i < nHouse ? 6 : 2.5);
-  const puffAge = Float32Array.from({ length: nPuffs }, (_, i) => (i < nHouse ? (i % PUFFS) / PUFFS : (i - nHouse) / STEAM) * puffLife(i));
+  travel.add(smoke); // house smoke origins are in village coordinates (+ the village's offset), steam in root coordinates
+  const puffLife = i => (i < nHouse ? 6 : i < nHouse + STEAM ? 2.5 : 5);
+  // the train's steam stops while it is under the station's roof, and the station's vent puffs only while the train
+  // waits there: a puff that reaches the end of its life while its group is off stays gone until the group starts again
+  const puffDead = new Uint8Array(nPuffs), reviveIn = [0, 0];
+  puffDead.fill(1, nHouse + STEAM);                // the workshop's chimney and the station's vent start off
+  const puffAge = Float32Array.from({ length: nPuffs }, (_, i) => (i < nHouse ? (i % PUFFS) / PUFFS : i < nHouse + STEAM ? (i - nHouse) / STEAM : (i - nHouse - STEAM) / WS_PUFFS) * puffLife(i));
 
-  let lampOn = 0, elapsed = 0;
+  const bq1 = new THREE.Quaternion(), bq2 = new THREE.Quaternion(), bv = new THREE.Vector3(), bs = new THREE.Vector3(), bm = new THREE.Matrix4(), AX = new THREE.Vector3(1, 0, 0), AY = new THREE.Vector3(0, 1, 0);
+  let trainHold = false; // test hook: freeze the train where it stands, so a long frame sequence keeps one view
+  let beamHold = null; // test hook: hold the beam at an angle
+  let lampOn = 0, elapsed = 0, still = false; // still: the test hook holds the lights' twinkle, so two shots can be compared
   const col = new THREE.Color();
   return {
     // test hooks: 'halt' parks the train at the halt; 'steep' parks it on the steepest part of the curve (right of
@@ -752,21 +1955,121 @@ export function buildVillage(world) {
     setTrain(f) {
       if (f === 'halt') Object.assign(train, { state: 'dwell', timer: 1e9, dir: 1, a: HALT_S + 17 });
       else if (f === 'steep') Object.assign(train, { state: 'dwell', timer: 1e9, dir: 1, a: sAt(70) });
+      else if (typeof f === 'string' && f[0] === '@') Object.assign(train, { state: 'dwell', timer: 1e9, dir: 1, a: sAt(+f.slice(1)) }); // '@300': stands at screen x 300 on the trip's line
       else if (f === 'none') Object.assign(train, { state: 'gap', timer: 1e9 });
       else Object.assign(train, { state: 'out', dir: 1, v: MAXV, a: S_LEFT + f * (S_RIGHT - S_LEFT) });
       placeTrain();
     },
     trainState: () => ({ ...train }),
+    panning: false,
+    // the J key: take the next train out on a trip (bring one in from the left if the line is empty)
+    // kind: 'seaside' or 'workshop' for that one; none takes whichever is next
+    requestTrip(kind) { trip.want = true; trip.wantKind = kind || null; if (train.state === 'gap') train.timer = Math.min(train.timer, 0.5); },
+    hideTrain(on) { // test hook: the train and its steam (alphas are restored when it comes back)
+      if (on === hideTrainTest) return;
+      hideTrainTest = on;
+      if (on) { hiddenSteam = puffAlpha.array.slice(nHouse, nHouse + STEAM); puffAlpha.array.fill(0, nHouse, nHouse + STEAM); }
+      else if (hiddenSteam) puffAlpha.array.set(hiddenSteam, nHouse);
+      puffAlpha.needsUpdate = true; placeTrain();
+    },
+    villageOffset: village.position, // where the village group sits (the shadow grid is aligned to it)
+    // the view's position along the line, not reset at the end of a trip (the falling snow slides by its changes)
+    viewX: () => trip.shownX + trip.loops * TRIP_L,
+    // test hooks: put the view at X now (loading every chunk near it), and count the woods' trees against the old rule
+    setView(X, kind) {
+      if (kind) { trip.kind = kind; LINE = LINES[kind]; showSeaGround(kind === 'seaside'); for (const i of [...chunks.keys()]) dropChunk(i); }
+      trip.camX = X; pan(true);
+      setVillage(X > TRIP_L / 2 ? TRIP_L : 0);
+      const show = Math.abs(trip.shownX - trip.villageX) < villageReach();
+      trip.villageShown = show; for (const o of village.children) if (!o.isLight && !o.userData.bedEnd) o.visible = show; bedEnds();
+      for (let i = 0; i < NCH; i++) {
+        const d = Math.abs(X0(i) + CHUNK / 2 - trip.shownX), has = chunks.has(i);
+        if (!has && d < 290 && chunkWanted(i)) buildChunk(i); else if (has && d > 360) dropChunk(i);
+      }
+    },
+    woodsStats() {
+      const n = { pines: 0, dead: 0, legacyPines: 0 };
+      for (let i = 0; i < NCH; i++) if (!isScene(i)) {
+        const a = plantChunk(i), b = plantChunk(i, true);
+        n.pines += a.pines.length; n.dead += a.dead.length; n.legacyPines += b.pines.length;
+      }
+      return n;
+    },
+    // test hooks for tools/track-check.js: where the loco is against the track that is drawn under it; every chunk's line; static line values
+    trackProbe() {
+      const f = trackFrame(train.a), sx = SXK * (f.x - f.z), sy = -7 * CY - (f.x + f.z) * K;
+      let drawn = null, src = 'none';
+      if (Math.abs(sx - trip.villageX) < 170) { drawn = trackSy(sx - trip.villageX); src = 'village'; }
+      else { const i = Math.floor((sx - 170) / CHUNK), g = chunks.get(i); if (g) { drawn = (g.userData.line === 'seaside' ? seaSy : tripSy)(sx); src = 'chunk ' + i + ' ' + g.userData.line; } }
+      return { sx, sy, drawn, src, line: LINE === LINES.seaside ? 'seaside' : 'workshop', chunkLines: [...chunks].map(([i, g]) => [i, g.userData.line]) };
+    },
+    // the track that is really drawn: every ballast box in the village's mesh and in every chunk's mesh, read from the geometry (24 vertices a box, 0.4 high on the ground),
+    // as (screen x, screen y, source). tools/track-check.js tests these against the followed line.
+    trackAudit() {
+      const ball = new THREE.Color(C.ballast), segs = []; let stride = 0;
+      const scan = (mesh, ox, oz, src, line) => {
+        const P = mesh.geometry.attributes.position, Cc = mesh.geometry.attributes.color;
+        if (!Cc) return;
+        if (P.count % 24) stride++;
+        for (let b = 0; b + 24 <= P.count; b += 24) {
+          if (Math.abs(Cc.getX(b) - ball.r) > 1e-4 || Math.abs(Cc.getY(b) - ball.g) > 1e-4 || Math.abs(Cc.getZ(b) - ball.b) > 1e-4) continue;
+          let x = 0, z = 0, y0 = 1e9, y1 = -1e9;
+          for (let k = 0; k < 24; k++) { x += P.getX(b + k); z += P.getZ(b + k); const y = P.getY(b + k); if (y < y0) y0 = y; if (y > y1) y1 = y; }
+          if (y0 > 0.01 || Math.abs(y1 - 0.4) > 0.01) continue;   // the bed: 0.4 high, on the ground
+          x = x / 24 + ox; z = z / 24 + oz;
+          segs.push([SXK * (x - z), -7 * CY - (x + z) * K, src, line]);
+        }
+      };
+      for (const o of [trackMesh, leftBed]) if (o.visible) scan(o, village.position.x, village.position.z, 'village', 'village');   // what is drawn: hidden meshes don't count
+      for (const [i, g] of chunks) for (const o of g.children) if (o.isMesh && !o.isInstancedMesh && o.geometry.attributes.color && o.material === chunkMat) scan(o, 0, 0, 'chunk ' + i, g.userData.line);
+      return { segs, stride, kind: trip.kind, active: trip.active, villageX: trip.villageX, shownX: trip.shownX };
+    },
+    lineSy: (kind, X) => (kind === 'seaside' ? seaSy : tripSy)(X),
+    villageSy: X => trackSy(X),
+    // every tree the plan puts down for a kind, tested against the real line: the nearest the line comes within the tree's width, as base heights above/below it
+    treeCheck(kind) {
+      const bad = [], stats = { pines: 0, dead: 0 }, syOf = kind === 'seaside' ? seaSy : tripSy;
+      for (let i = 0; i < NCH; i++) {
+        if (kind === 'seaside' && !(X0(i) < SEA_FAR - 10)) continue;
+        const plan = plantChunk(i, false, kind);
+        for (const [list, nm] of [[plan.pines, 'pine'], [plan.dead, 'dead']]) for (const [k, x, z] of list) {
+          stats[nm === 'pine' ? 'pines' : 'dead']++;
+          const sx = SXK * (x - z), sy = -7 * CY - (x + z) * K;
+          let worst = 1e9;
+          for (let dx = -8; dx <= 8; dx += 2) { const d = sy - syOf(sx + dx); if (d > -18 && d < 14) worst = Math.min(worst, Math.abs(d)); }
+          if (worst < 1e9) bad.push({ nm, k, sx: +sx.toFixed(1), sy: +sy.toFixed(1), line: +syOf(sx).toFixed(1) });
+        }
+      }
+      return { stats, bad };
+    },
+    schedule: () => VISITS.slice(),
+    tripState: () => ({ visits: visitLog.slice(), visitTotal, visitIdx, active: trip.active, want: trip.want, kind: trip.kind, last: trip.last, seaOpen: SEA_OPEN, seaStop: SEA_STOP, camX: trip.shownX, villageX: trip.villageX, chunks: [...chunks.keys()] }),
     // test hook: force every deer into a pose ('graze', 'up', 'lookL', 'lookR', 'walk' = mid-stride), or 'free'
-    setDeer(pose) {
+    setDeer(pose, dir) {   // dir (0..3): face that way instead of the home way
       for (const d of herd) {
         if (pose === 'free') { d.forced = false; d.state = 'up'; d.t = 1; continue; }
-        d.forced = true; d.state = pose; d.x = d.hx; d.z = d.hz; d.dir = d.hdir; d.legT = 0.3; // back home, facing its home way
+        d.forced = true; d.state = pose; d.x = d.hx; d.z = d.hz; d.dir = dir === undefined ? d.hdir : dir; d.legT = 0.3; // back home, facing its home way
       }
       runDeer(0);
     },
     deerState: () => herd.map(d => d.state),
-    calm(on) { smoke.visible = !on; },
+    // test hook: set the workshop's clock (seconds); the elves' loop and the reindeers' heads follow it. Returns the clock, or null with no workshop
+    workshopClock(c) { if (!ws) return null; if (c !== undefined) { ws.clock = c; ws.headK.fill(-1); runWorkshop(0); } return ws.clock; },
+    setViewHalf(h) { viewHalf = h; },                      // main: half the width of what the window shows, in screen units (wide windows keep the village drawn longer)
+    calm(on) { smoke.visible = !on; still = on; },
+    boatState: () => sea ? sea.boats.map(b => ({ y: b.grp.position.y - b.p[1], roll: b.grp.rotation.x })) : null,   // test hook: each boat's rise (voxels) and roll (radians)
+    holdTrain(on) { trainHold = on; },
+    // test hook: over every sea cell, the biggest colour channel written, the biggest rise of any channel over the cell's base colour, and the biggest lamp weight
+    waterStats() {
+      if (!sea) return null;
+      const { attr, n, w } = sea.water, A = attr.array; let max = 0, rise = 0, lamp = 0;
+      for (let i = 0, o = 0; i < n; i++, o += 11) {
+        const k = w[o]; lamp = Math.max(lamp, w[o + 8]);
+        for (let v = 0; v < 12; v += 3) for (let c = 0; c < 3; c++) { const x = A[k + v + c]; if (x > max) max = x; if (x - w[o + 1 + c] > rise) rise = x - w[o + 1 + c]; }
+      }
+      return { cells: n, max, rise, lamp };
+    },
+    setBeam(a) { beamHold = a; },                         // test hook: hold the beam at an angle (radians), or null to let it turn
     update(t, dt) {
       elapsed += dt;
       for (let i = 0; i < winLevel.length; i++) {
@@ -791,12 +2094,12 @@ export function buildVillage(world) {
       const lampWanted = t > 0.73 || t < 0.29;
       lampOn += ((lampWanted ? 1 : 0) - lampOn) * Math.min(1, dt * 4);
       for (let i = 0; i < fairyD.length; i++) {
-        const twinkle = 0.75 + 0.25 * Math.sin(elapsed * 1.7 + fairyD[i] * 2.1);
-        fairy.setColorAt(i, col.copy(DARK).lerp(FAIRY[fairyD[i] % FAIRY.length], Math.max(0.25, lampOn * twinkle)));
+        const twinkle = 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + fairyD[i] * 2.1); // lit all day, dusk and night
+        fairy.setColorAt(i, col.copy(DARK).lerp(FAIRY[fairyD[i] % FAIRY.length], twinkle));
       }
       fairy.instanceColor.needsUpdate = true;
       bulbMat.color.copy(GLASS).lerp(LAMP, lampOn);
-      lampPoolMat.color.setScalar(lampOn * 0.45);
+      lampPoolMat.color.setScalar(lampOn * 0.45); wsDiscMat.color.copy(lampPoolMat.color);
       for (const l of lampLights) l.intensity = lampOn * l.userData.power;
       for (let i = 0; i < glowM.length; i++) {
         const k = glowKind[i];
@@ -807,20 +2110,88 @@ export function buildVillage(world) {
       glows.instanceColor.needsUpdate = true;
       glassMat.color.copy(DARK).lerp(WARM, lampOn);
 
-      runTrain(dt);
+      // the lighthouse beam: one wedge lying flat at the lantern, turning once every BEAM_TURN seconds, and a halo that flares as it swings toward the camera
+      let flare = 0;
+      if (sea) {
+        seaMotion(t);
+        const b = sea.beam, L = beamLevel(t), on = L > 0.003;
+        b.mesh.visible = b.halo.visible = on;
+        if (on) {
+          const a = beamHold !== null ? beamHold : still ? 0 : elapsed * (Math.PI * 2 / BEAM_TURN);
+          bq2.setFromAxisAngle(AY, a); bq1.setFromAxisAngle(AX, -Math.PI / 2); bq2.multiply(bq1);
+          bv.set(b.x + Math.cos(a) * BEAM_L / 2, b.y, b.z - Math.sin(a) * BEAM_L / 2);
+          b.mesh.setMatrixAt(0, bm.compose(bv, bq2, bs.set(BEAM_L, BEAM_W, 1)));
+          const cf = Math.max(0, Math.cos(a + Math.PI / 4));                    // 1 when the beam points at the camera along (1, 0, 1)
+          b.mesh.setColorAt(0, col.setScalar(0.5 * L * (1 - 0.92 * Math.pow(cf, 8))));   // foreshortened then, so it fades rather than smearing down the tower
+          flare = Math.pow(cf, 24) * L;                                         // a short glint
+          bv.set(b.x, b.y, b.z);
+          b.halo.setMatrixAt(0, bm.compose(bv, FACE_CAM, bs.setScalar(9 + 6 * flare)));
+          b.halo.setColorAt(0, col.setScalar(0.08 * L + 0.4 * flare));
+          b.mesh.instanceMatrix.needsUpdate = b.halo.instanceMatrix.needsUpdate = b.mesh.instanceColor.needsUpdate = b.halo.instanceColor.needsUpdate = true;
+        }
+      }
+      const lit = ws || sea;
+      if (lit) { // the workshop's and the coast's lights are on all day, brighter at dusk
+        const { lampM, kinds, spillMesh, poolMesh } = lit, day = 0.72 + 0.28 * lampOn;
+        for (let i = 0; i < kinds.length; i++) {
+          const k = kinds[i];
+          if (k === 0) col.copy(DARK).lerp(WARM, day);
+          else if (k === 1) col.copy(GLASS).lerp(LAMP, lampOn);
+          else if (k === 3) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn);
+          else if (k === 8) col.copy(GLASS).lerp(LAMP, lampOn).multiplyScalar(0.4);   // the tree foot's pot tops: a soft warm glow, well under the tree
+          else if (k === 7) col.copy(WARM).multiplyScalar(0.62 + 0.12 * lampOn).lerp(FLARE, flare * 0.6);   // the lighthouse lantern, flaring as the beam comes round
+          else if (k === 5) col.copy(DARK).lerp(WARM, 0.28 + 0.2 * lampOn);             // the station's lit inside, seen through its open end: quiet
+          else if (k === 6) col.copy(DARK).lerp(WARM, 0.34 + 0.2 * lampOn);             // the station's windows: dim
+          else col.copy(DARK).lerp(FAIRY[(k / 10 | 0) % FAIRY.length], 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + k * 0.37));
+          lampM.setColorAt(i, col);
+        }
+        lampM.instanceColor.needsUpdate = true;
+        if (spillMesh) { for (let i = 0; i < lit.nSpill; i++) spillMesh.setColorAt(i, col.setScalar(0.6 * lampOn * lit.spillK[i])); spillMesh.instanceColor.needsUpdate = true; }
+        for (let i = 0; i < lit.nPool; i++) poolMesh.setColorAt(i, col.setScalar(0.8 * lampOn * lit.poolK[i]));
+        poolMesh.instanceColor.needsUpdate = true;
+      }
+      if (ws) { // the workshop's copy of the market tree: its bulbs twinkle as the village's do, all day
+        const { mesh, d } = ws.tree;
+        for (let i = 0; i < d.length; i++) mesh.setColorAt(i, col.copy(DARK).lerp(FAIRY[d[i] % FAIRY.length], 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + d[i] * 2.1)));
+        mesh.instanceColor.needsUpdate = true;
+      }
+      if (sea) { // the seaside's copy of the market tree
+        const { mesh, d } = sea.tree;
+        for (let i = 0; i < d.length; i++) mesh.setColorAt(i, col.copy(DARK).lerp(FAIRY[d[i] % FAIRY.length], 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + d[i] * 2.1)));
+        mesh.instanceColor.needsUpdate = true;
+      }
+      if (ws) runWorkshop(dt);
+      if (!trainHold) runTrain(dt);
+      this.panning = runTrip(dt);
       runDeer(dt);
 
-      const trainVisible = train.state !== 'gap';
+      const trainVisible = train.state !== 'gap' && !hideTrainTest;
+      const steamOn = trainVisible && !train.inside;
+      const ventOn = ws ? true : sea ? train.state === 'dwell' && train.inside && trip.kind === 'seaside' : false;
+      for (const [g, lo, n, on, gap] of [[0, nHouse, STEAM, steamOn, 0.25], [1, nHouse + STEAM, WS_PUFFS, ventOn, 0.5]]) {
+        reviveIn[g] -= dt;
+        if (on && reviveIn[g] <= 0) for (let i = lo; i < lo + n; i++) if (puffDead[i]) {
+          puffDead[i] = 0; puffAge[i] = 0; reviveIn[g] = gap;
+          if (g === 0) locoChimney.toArray(puffO, i * 3);
+          break;
+        }
+      }
       for (let i = 0; i < nPuffs; i++) {
         const life = puffLife(i);
         let a = puffAge[i] + dt;
-        if (a >= life) { a -= life; if (i >= nHouse) locoChimney.toArray(puffO, i * 3); }
+        if (a >= life) {
+          a -= life;
+          if (i >= nHouse && i < nHouse + STEAM) { if (steamOn) locoChimney.toArray(puffO, i * 3); else { puffDead[i] = 1; a = 0; } }
+          else if (i >= nHouse + STEAM && !ventOn) { puffDead[i] = 1; a = 0; }
+        }
+        if (puffDead[i]) a = 0;
         puffAge[i] = a;
-        const k = a / life, rise = i < nHouse ? a * 2.1 : a * 3;
-        M.compose(V.set(puffO[i * 3] + a * 0.9 + Math.sin(a * 2) * 0.4, puffO[i * 3 + 1] + rise, puffO[i * 3 + 2] - a * 0.4),
-          Q.identity(), S.setScalar(2 + a * (i < nHouse ? 0.5 : 1)));
+        const k = a / life, rise = i < nHouse ? a * 2.1 : i < nHouse + STEAM ? a * 3 : a * 2.4;
+        const ox = i < nHouse ? village.position.x : 0, oz = i < nHouse ? village.position.z : 0;
+        M.compose(V.set(puffO[i * 3] + ox + a * 0.9 + Math.sin(a * 2) * 0.4, puffO[i * 3 + 1] + rise, puffO[i * 3 + 2] + oz - a * 0.4),
+          Q.identity(), S.setScalar(2 + a * (i < nHouse ? 0.5 : i < nHouse + STEAM ? 1 : 0.7)));
         smoke.setMatrixAt(i, M);
-        puffAlpha.array[i] = i >= nHouse && !trainVisible ? 0 : Math.min(1, k * 12) * (1 - k) * 0.8;
+        puffAlpha.array[i] = puffDead[i] || (i >= nHouse && i < nHouse + STEAM && !trainVisible) ? 0 : Math.min(1, k * 12) * (1 - k) * 0.8;
       }
       smoke.instanceMatrix.needsUpdate = true;
       puffAlpha.needsUpdate = true;

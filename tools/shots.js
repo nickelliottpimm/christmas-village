@@ -28,11 +28,11 @@ const path = require('path');
     await p.close();
     return info;
   };
-  // [name, time of day, train position (fraction of loop), black and white, safe-area guide]
+  // [name, time of day, train position (fraction of loop), unused (was black and white), safe-area guide]
   // train: 'halt' parks it at the halt, 'none' hides it, a number 0..1 runs it along the line
   const info = await shoot('', { width: 960, height: 720 }, [
     ['day', 0.5, 'halt'], ['dusk', 0.745, 0.35], ['night', 0.92, 'halt'],
-    ['bw-day', 0.5, 'halt', 1], ['bw-night', 0.92, 'halt', 1], ['safe', 0.5, 'halt', 0, 1],
+    ['safe', 0.5, 'halt', 0, 1],
     ['halt-empty-day', 0.5, 'none'], ['halt-empty-night', 0.92, 'none'],
     ['train-steep-day', 0.5, 'steep'], ['train-steep-night', 0.92, 'steep'],
   ]);
