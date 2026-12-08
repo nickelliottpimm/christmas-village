@@ -1071,6 +1071,9 @@ export function buildVillage(world) {
   const seaQuiet = (rx, sy) => SEA_QUIET.some(([a, b, c, d]) => rx > a && rx < b && sy > c && sy < d);
   const CLUMP_LO = 0.31, CLUMP_HI = 0.50;                                           // noise range between gap and clump
   const FAIR_RX = 80, FAIR_RY = 60;                                                 // the fair's open snow: an ellipse about the stop's view (screen units)
+  // the fair's back fence: two straight runs on the world axes, at local x = FAIR_FENCE[0] (the left run, along z) and z = FAIR_FENCE[1] (the right run,
+  // along x), meeting in a peak behind the helter-skelter; behind the big top's far edge and the wheel's back feet by 6 or more. FAIR_FENCE_SX: its ends
+  const FAIR_FENCE = [-60, -60], FAIR_FENCE_SX = 80;
   function plantChunk(i, legacy = false, kind = trip.kind) {
     const sea = kind === 'seaside', fairK = kind === 'fair', syOf = syOfKind(kind);
     const x0 = X0(i), x1 = x0 + CHUNK, scene = !sea && isScene(i), out = { pines: [], dead: [] };
@@ -1082,9 +1085,17 @@ export function buildVillage(world) {
       if (hash(X, sy, 54) > 0.88) continue;
       if (scene && !legacy && fairK) { // the fair's clearing: open snow over the whole picture, pines only past its corners and edges
         const dx = jx - FAIR_X, ex = dx / FAIR_RX, ey = (jy - 4) / FAIR_RY;
-        if (ex * ex + ey * ey < 1) continue;
-        if (jy < ty - 10 && Math.abs(dx) < 110) continue;                         // nothing in front of the line at the halt
-        if (hash(X, sy, 56) >= (Math.abs(dx) < 120 ? 0.85 : 0.1 + 0.92 * smooth(CLUMP_LO, CLUMP_HI, vnoise(jx, jy, 38, 61)))) continue;
+        const back = Math.max(FAIR_FENCE[0] - (0.7071 * dx - 1.4142 * jy), FAIR_FENCE[1] - (-0.7071 * dx - 1.4142 * jy)); // world units behind the back fence (< 0 in front)
+        if (Math.abs(back) < 8 && Math.abs(dx) < FAIR_FENCE_SX + 6) continue;      // nothing on the fence
+        if (ex * ex + ey * ey < 1) {
+          if (back < 8) continue;                                                   // the fair itself: open snow
+          // behind the fence: a loose, ragged line of mixed heights with a few gaps, joining the corner woods; none behind the wheel (its spokes read against snow)
+          if (dx > 14 && dx < 60 && jy < 40) continue;
+          if (hash(X, sy, 56) >= (back < 30 ? 0.62 : 0.42) * smooth(0.16, 0.3, vnoise(jx, jy, 22, 63))) continue;
+        } else {
+          if (jy < ty - 10 && Math.abs(dx) < 110) continue;                         // nothing in front of the line at the halt
+          if (hash(X, sy, 56) >= (Math.abs(dx) < 120 ? 0.85 : 0.1 + 0.92 * smooth(CLUMP_LO, CLUMP_HI, vnoise(jx, jy, 38, 61)))) continue;
+        }
       } else if (scene && !legacy) { // the workshop's clearing: open snow in an ellipse, a quiet foreground, dense pines round and behind
         const dx = jx - WS_X, ex = dx / 66, ey = (jy - (WS_Y + 30)) / 44;
         if (ex * ex + ey * ey < 1) continue;
@@ -1583,7 +1594,7 @@ export function buildVillage(world) {
     }
     const bigTopDoor = [bx + (BR + 3) * Math.cos(Math.PI / 4), bz + (BR + 3) * Math.sin(Math.PI / 4)];
 
-    /* the helter-skelter, upper middle: a tall round tower in upright teal and cream stripes with a plum pointed cap, and round it one continuous
+    /* the helter-skelter, upper middle: a tall round tower in upright stripes of two teals with a plum pointed cap, and round it one continuous
        slide, 3 wide and 3 deep with a raised outer edge, falling steadily all the way: from a dark doorway at the top on the left, two and an eighth
        turns down past the front each time, to a run-out on toward the right. Each lap is 12 below the last, so the spiral reads; bulbs
        along its edge show it at night. */
@@ -1592,17 +1603,17 @@ export function buildVillage(world) {
       const turnOf = th => { let f = (A0 - th) / (2 * Math.PI); return f - Math.floor(f); };   // how far round from the top, 0..1
       for (let ox = -7; ox <= 6; ox++) for (let oz = -7; oz <= 6; oz++) {
         const px = ox + 0.5, pz = oz + 0.5, d = Math.hypot(px, pz), th = Math.atan2(pz, px);
-        if (d <= RI) for (let y = 0; y <= TOP + 3; y++) v.set(hx + ox, y, hz + oz, d > 2.6 && y > TOP && Math.abs(turnOf(th) - Math.round(turnOf(th))) < 0.07 ? C.iron : sector(ox, oz, 12) % 2 ? C.cream : C.teal); // the tower in upright stripes (so the slide's bands stand out across them), a doorway at the top
+        if (d <= RI) for (let y = 0; y <= TOP + 3; y++) v.set(hx + ox, y, hz + oz, d > 2.6 && y > TOP && Math.abs(turnOf(th) - Math.round(turnOf(th))) < 0.07 ? C.iron : sector(ox, oz, 12) % 2 ? C.teal2 : C.teal); // the tower in upright stripes, darker than the slide (so its bands read as a slide, not rings), a doorway at the top
         if (d <= RI || d > RO) continue;
         for (let n = 0; n < 3; n++) {
           const t = turnOf(th) + n;
           if (t > TURNS + 1e-6) continue;
           const y = TOP - Math.round(t * DROP);
-          v.set(hx + ox, y, hz + oz, C.amber); v.set(hx + ox, y - 1, hz + oz, d > RO - 1 ? C.amber2 : C.plum2); v.set(hx + ox, y - 2, hz + oz, C.plum2); // 3 deep, its outer face amber
+          v.set(hx + ox, y, hz + oz, C.butter); v.set(hx + ox, y - 1, hz + oz, d > RO - 1 ? C.amber : C.plum2); v.set(hx + ox, y - 2, hz + oz, C.plum2); // 3 deep: a bright surface, its outer face amber
           if (d > RO - 1) v.set(hx + ox, y + 1, hz + oz, C.plum);                            // the raised outer edge
         }
       }
-      for (let ox = 0; ox <= 12; ox++) for (let oz = 4; oz <= 6; oz++) { v.set(hx + ox, 1, hz + oz, C.amber); v.set(hx + ox, 0, hz + oz, C.plum2); if (oz === 6) v.set(hx + ox, 2, hz + oz, C.plum); } // the run-out, on along +x
+      for (let ox = 0; ox <= 12; ox++) for (let oz = 4; oz <= 6; oz++) { v.set(hx + ox, 1, hz + oz, C.butter); v.set(hx + ox, 0, hz + oz, C.plum2); if (oz === 6) v.set(hx + ox, 2, hz + oz, C.plum); } // the run-out, on along +x
       for (let k = 0; k < 5; k++) {                                                            // the cap
         const r = 5.2 - k;
         for (let ox = -6; ox <= 5; ox++) for (let oz = -6; oz <= 5; oz++) if (Math.hypot(ox + 0.5, oz + 0.5) <= r) v.set(hx + ox, TOP + 4 + k, hz + oz, sector(ox, oz, 8) % 2 ? C.plum : C.plum2);
@@ -1657,7 +1668,7 @@ export function buildVillage(world) {
     /* the stalls: seven, a quarter bigger than the village's (7 wide, 5 deep, roofs 9 x 7 under snow, posts 7 high), in two gently curved rows that
        line lanes in to the merry-go-round: four lower left facing +x (screen right-down), three lower right facing +z (left-down), with
        the crossing's lane running along them. Striped awnings in plum, teal, amber and cream (no red), four bulbs under each, a warm lit
-       counter front and back, a glow on the snow; three wear a chunky sign on the roof: a candy cane, a pretzel and a mug. */
+       counter front and back, a glow on the snow; three wear a chunky sign on the roof: a candy cane, a star and a mug. */
     const AWN_F = [[C.plum, C.cream], [C.teal, C.cream], [C.amber, C.plum], [C.cream, C.teal], [C.teal, C.amber], [C.amber, C.cream], [C.plum, C.amber]];
     const GOODS_F = [[C.amber, C.plum], [C.cream, C.teal], [C.rose, C.cream], [C.plum, C.amber], [C.amber2, C.cream], [C.cocoa, C.cream], [C.teal, C.gold]];
     const fm = modelIn(v);
@@ -1666,14 +1677,9 @@ export function buildVillage(world) {
         for (const [x, y] of [[2, 9], [3, 9], [2, 10], [3, 10], [2, 11], [3, 11], [2, 12], [3, 12], [2, 13], [3, 13], [2, 14], [3, 14], [3, 15], [4, 15], [4, 16], [5, 16], [5, 15], [6, 15], [6, 14], [5, 14], [6, 13], [5, 13]])
           for (const z of [2, 3]) put(x, y, z, ((x + y) & 3) < 2 ? C.rose : C.cream);
       },
-      pretzel: ({ put }) => {                                                                   // a pretzel: a heart-shaped knot with two loops, salted
-        for (let x = -2; x <= 8; x++) for (let y = 9; y <= 16; y++) {
-          const hole = (x === 0 || x === 1 || x === 5 || x === 6) && (y === 11 || y === 12),
-            edge = (x < 0 || x > 6) && (y === 9 || y === 16) || (x === -2 || x === 8) && y === 10 || x === -2 && y === 15 || x === 8 && y === 15,
-            notch = x >= 2 && x <= 4 && y === 16 || x === 3 && (y === 15 || y === 9);
-          if (hole || edge || notch) continue;
-          for (const z of [2, 3]) put(x, y, z, hash(x, y, 33) < 0.12 ? C.cream : C.amber2);
-        }
+      star: ({ put }) => {                                                                      // a gold star, five chunky points
+        const rows = { 17: [[3, 4]], 16: [[3, 4]], 15: [[2, 5]], 14: [[-2, 9]], 13: [[-1, 8]], 12: [[0, 7]], 11: [[0, 7]], 10: [[-1, 2], [5, 8]], 9: [[-2, 0], [7, 9]] };
+        for (const y in rows) for (const [a, b] of rows[y]) for (let x = a; x <= b; x++) for (const z of [2, 3]) put(x, +y, z, C.gold);
       },
       mug: ({ box }) => {                                                                       // a mug of hot chocolate: cream, cocoa at the top, a handle
         box(1, 9, 2, 5, 14, 3, C.cream); box(2, 14, 2, 4, 14, 3, C.cocoa); box(6, 10, 2, 7, 13, 3, C.cream); box(6, 11, 3, 6, 12, 3, C.cocoa);
@@ -1699,8 +1705,27 @@ export function buildVillage(world) {
     };
     const bow = k => 2 * Math.sin(Math.PI * k / 3);                                          // the left row's gentle curve, world units out toward its lane
     const leftFronts = [], rightFronts = [];
-    for (let k = 0; k < 4; k++) leftFronts.push(fstall(-53 + 7.6 * k + 1.41 * bow(k), -30.5 + 3.8 * k - 0.71 * bow(k), 1, k, [null, 'cane', null, 'pretzel'][k]));
+    for (let k = 0; k < 4; k++) leftFronts.push(fstall(-53 + 7.6 * k + 1.41 * bow(k), -30.5 + 3.8 * k - 0.71 * bow(k), 1, k, [null, 'cane', null, 'star'][k]));
     [[14, -27], [26, -29.5], [38, -31]].forEach(([sx, sy], k) => rightFronts.push(fstall(sx, sy, 0, 4 + k, [null, 'mug', null][k])));
+
+    /* the back fence (round 1c): low post and rail like the village's (2 x 2 posts 4 high every 6 with snow on top, one rail 2 high), in two
+       straight runs on the world axes from the left woods up to a peak behind the helter-skelter and down to the right woods; well behind
+       every ride. Lantern posts just inside it where it shows between the rides: a soft lamp (lit at dusk and night) and a small glow. */
+    {
+      const [XL, ZR] = FAIR_FENCE, ZE = Math.round(XL + FAIR_FENCE_SX / SXK), XE = Math.round(ZR + FAIR_FENCE_SX / SXK);   // the runs' far ends
+      const post = (x, z) => { v.box(x, 0, z, x + 1, 3, z + 1, C.timber); v.box(x, 4, z, x + 1, 4, z + 1, C.snow); };
+      for (let z = ZR; z <= ZE; z++) { v.set(XL + 1, 1, z, C.timber2); v.set(XL + 1, 2, z, C.timber2); }       // the left run's rail, along z
+      for (let x = XL; x <= XE; x++) { v.set(x, 1, ZR + 1, C.timber2); v.set(x, 2, ZR + 1, C.timber2); }       // the right run's rail, along x
+      for (let z = ZR; z <= ZE; z += 6) post(XL, z);
+      for (let x = XL + 6; x <= XE; x += 6) post(x, ZR);
+      const lantern = (x, z) => {
+        v.box(x, 0, z, x + 1, 5, z + 1, C.post); v.box(x - 1, 9, z - 1, x + 2, 9, z + 2, C.post); v.box(x, 10, z, x + 1, 10, z + 1, C.snow);
+        light(lm(x + 1, 7.5, z + 1, 2.4, 3, 2.4), 1);
+        disc(x + 1, z + 1, 14, 0.8);
+      };
+      for (const sx of [-70, -56, -13]) lantern(XL + 4, Math.round(XL + 4 - sx / SXK));              // on the left run
+      for (const sx of [13, 60, 72]) lantern(Math.round(ZR + 4 + sx / SXK), ZR + 4);                   // on the right run
+    }
 
     /* paths: over the crossing and in through the arch, along the right-hand lane to the merry-go-round, round it, down the left-hand
        lane, and out to each of the rides */
