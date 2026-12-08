@@ -1468,21 +1468,44 @@ export function buildVillage(world) {
       v.box(-3, -8, -3, 3, -3, 3, body);                                    // the cab, 7 x 6 x 7
       v.box(-3, -8, -3, 3, -8, 3, dark);                                    // its floor
     }, -0.5, -0.5, -0.5)),
-    // a merry-go-round horse, nose along +x, on its gold pole (the origin at the pole's foot, on the floor). Big and plain, prancing:
-    // back legs down, front legs raised, an arched neck up to a head with ears, a mane and tail, a plum saddle. Two coats (an instance
-    // colour would need a new shader variant): cream with an amber mane, and amber with a cream mane
+    // a merry-go-round horse (round 2: small and simple, it need not read as a horse), nose along +x, on its gold pole (the origin at the
+    // pole's foot). Two coats (an instance colour would need a new shader variant): cream and amber, each with a plum saddle
     horse: [[C.cream, C.amber], [C.amber, C.cream]].map(([H, M]) => fairPart(v => {
-      for (const z of [-1, 1]) { v.box(-3, 1, z, -2, 4, z, H); v.box(2, 3, z, 4, 4, z, H); v.box(4, 2, z, 5, 2, z, H); } // legs: back down, front raised and bent
-      v.box(-3, 5, -1, 3, 8, 1, H);                                         // body
-      v.box(3, 9, -1, 4, 10, 1, H); v.box(4, 11, -1, 5, 12, 1, H);          // neck, arched up and forward
-      v.box(5, 12, -1, 8, 13, 1, H); v.box(7, 11, -1, 8, 11, 1, H);         // head and muzzle, nose down
-      v.set(5, 14, -1, H); v.set(5, 14, 1, H);                              // ears
-      v.box(2, 9, 0, 2, 11, 0, M); v.box(3, 11, 0, 3, 13, 0, M);            // mane, along the neck's crest
-      v.box(-4, 5, -1, -4, 8, 1, M); v.box(-5, 3, -1, -5, 6, 1, M);         // tail, falling back
-      v.box(-1, 9, -1, 1, 9, 1, C.plum);                                    // saddle
-      for (let y = 0; y <= 17; y++) if (y < 5 || y > 9) v.set(0, y, 0, C.gold); // the pole, below and above (up to the canopy)
+      v.box(-2, 3, 0, 1, 4, 0, H);                                          // body
+      v.box(2, 4, 0, 2, 5, 0, H); v.box(2, 6, 0, 3, 6, 0, H);               // neck and head
+      v.set(-2, 1, 0, H); v.set(-2, 2, 0, H); v.set(1, 1, 0, H); v.set(1, 2, 0, H); // legs
+      v.set(-3, 4, 0, M);                                                   // tail
+      v.set(-1, 5, 0, C.plum);                                              // saddle
+      for (let y = 0; y <= 10; y++) if (y < 3 || y > 5) v.set(0, y, 0, C.gold); // the pole, below and above (up into the canopy)
     }, -0.5, 0, -0.5)),
   };
+  /* the fair's movement (round 2), on one clock that loops every 80 s (5 turns of the merry-go-round, 2 of the wheel), held while the
+     lights are held (calm). Sleepy: the merry-go-round turns once in 16 s, its horses bobbing gently (a 4 s swell, each a sixth behind the
+     next); the wheel once in 40 s, its gondolas and their lit bands always upright. Both turn the same way their bulbs chase. */
+  const FAIR_LOOP = 80, CAR_TURN = 16, CAR_BOB = 4, WHEEL_TURN = 40;
+  const fM = new THREE.Matrix4(), fQ = new THREE.Quaternion(), fV = new THREE.Vector3(), fS = new THREE.Vector3(1, 1, 1), fB = new THREE.Vector3(7.3, 1.6, 7.1), fUp = new THREE.Vector3(0, 1, 0);
+  function runFair(dt) {
+    const f = fair;
+    if (!still) f.clock = (f.clock + dt) % FAIR_LOOP;
+    const t = f.clock, { car, wheel } = f, ca = 2 * Math.PI * t / CAR_TURN, wa = 2 * Math.PI * t / WHEEL_TURN;
+    for (let k = 0; k < car.n; k++) {
+      const a = k * 2 * Math.PI / car.n + ca, bob = 0.6 * Math.sin(2 * Math.PI * t / CAR_BOB + k * Math.PI / 3);
+      fM.compose(fV.set(car.x + car.r * Math.cos(a), 2.3 + bob, car.z + car.r * Math.sin(a)), fQ.setFromAxisAngle(fUp, -a - Math.PI / 2), fS);
+      f.horses[k % 2].setMatrixAt(k >> 1, fM);
+    }
+    for (const h of f.horses) h.instanceMatrix.needsUpdate = true;
+    const wm = f.wheelBulbs.mesh, nb = f.wheelBulbs.kinds.length;
+    for (let k = 0; k < wheel.n; k++) {
+      const a = k * 2 * Math.PI / wheel.n + Math.PI / 2 + wa, gx = wheel.x + wheel.r * Math.cos(a), gy = wheel.y + wheel.r * Math.sin(a);
+      fM.makeTranslation(gx, gy, wheel.z); f.gondolas[k % 2].setMatrixAt(k >> 1, fM);
+      fM.compose(fV.set(gx, gy - 5, wheel.z), fQ.identity(), fB); wm.setMatrixAt(nb + k, fM);   // its lit window band
+    }
+    for (const gm of f.gondolas) gm.instanceMatrix.needsUpdate = true;
+    wm.instanceMatrix.needsUpdate = true;
+  }
+  // the slow chases: a gentle swell travelling round (0.55 to 1 of the bulb's light), never a flash. Three crests round the merry-go-round's
+  // canopy, each going round in 8 s; four round the wheel's rim, each in 20 s
+  const fairChase = (a, crests, period) => { const w = 0.5 + 0.5 * Math.cos(crests * a - 2 * Math.PI * fair.clock / period); return 0.55 + 0.45 * w * w; };
   function buildFair(g, parts) {
     const v = new Vox(), fg = new THREE.Group();
     fg.position.set(FX, 0, FZ);
@@ -1534,41 +1557,41 @@ export function buildVillage(world) {
     trodden([local(trackFrame(S0 + 10, 6.5)), local(trackFrame(AS - 6, 6.5)), local(trackFrame(AS, 5))], 5);   // from the platform's end to the crossing
     trodden([archOut, archIn], 6);
 
-    /* the merry-go-round, centre: the warm heart. A round base with a gold rim, a lit column, a pointed roof in plum and cream on a
-       canopy drawn in from the base's edge and set high, with a scalloped edge and bulbs under it; four big horses, cream and amber (their own meshes) */
-    const [cx, cz] = P(-7, -24), RC = 12, CR = 11, CH = 20;                                   // centre, the base's radius, the canopy's radius and height
+    /* the merry-go-round, centre: the warm heart (round 2: two-thirds of round 1b's size, in scale with the stalls and the train). A round
+       base with a gold rim, a lit column, a pointed roof in plum and cream over a scalloped canopy with a ring of bulbs under it (they chase
+       slowly round), rounding boards, a glowing floor and a warm ring on the snow; six small horses (their own meshes) go round on their
+       poles, bobbing, while roof and base stay still. */
+    const [cx, cz] = P(-7, -24), RC = 8, CR = 7.5, CH = 13, HR = 5.6, NH = 6;                 // centre, the base's radius, the canopy's radius and height, the horses' circle
     const sector = (x, z, n) => Math.floor((Math.atan2(z + 0.5, x + 0.5) + Math.PI) / (2 * Math.PI) * n) % n;
+    const carB = [];                                                                           // the canopy's bulbs: [index in the light mesh, angle], for the chase
     {
       for (let x = -RC - 1; x <= RC; x++) for (let z = -RC - 1; z <= RC; z++) {
-        const d = Math.hypot(x + 0.5, z + 0.5), st = sector(x, z, 16) % 2 ? C.cream : C.plum;
+        const d = Math.hypot(x + 0.5, z + 0.5), st = sector(x, z, 12) % 2 ? C.cream : C.plum;
         if (d <= RC) { v.set(cx + x, 0, cz + z, C.plum2); v.set(cx + x, 1, cz + z, d > RC - 1.3 ? C.gold : hash(x, z, 71) < 0.3 ? C.timber : C.timber2); }
-        if (d <= CR) v.set(cx + x, CH, cz + z, st);                                            // the canopy, high and drawn in, so the horses show under it
-        if (d > CR - 1.5 && d <= CR && sector(x, z, 32) % 2) v.set(cx + x, CH - 1, cz + z, st); // scalloped edge
+        if (d <= CR) v.set(cx + x, CH, cz + z, st);                                            // the canopy, inside the base's edge
+        if (d > CR - 1.5 && d <= CR && sector(x, z, 24) % 2) v.set(cx + x, CH - 1, cz + z, st); // scalloped edge
       }
-      for (let y = CH + 1; y <= CH + 5; y++) {                                                 // the pointed roof
-        const r = CR - 2 * (y - CH);
-        for (let x = -CR; x <= CR; x++) for (let z = -CR; z <= CR; z++) if (Math.hypot(x + 0.5, z + 0.5) <= r) v.set(cx + x, y, cz + z, sector(x, z, 16) % 2 ? C.cream : C.plum);
+      for (let y = CH + 1; y <= CH + 4; y++) {                                                 // the pointed roof
+        const r = CR - 1.8 * (y - CH);
+        for (let x = -RC; x <= RC; x++) for (let z = -RC; z <= RC; z++) if (Math.hypot(x + 0.5, z + 0.5) <= r) v.set(cx + x, y, cz + z, sector(x, z, 12) % 2 ? C.cream : C.plum);
       }
-      v.box(cx - 1, CH + 6, cz - 1, cx, CH + 8, cz, C.gold);                                   // finial
-      for (let y = 2; y < CH; y++) v.box(cx - 2, y, cz - 2, cx + 1, y, cz + 1, y === 2 || y === CH - 1 ? C.gold : C.plum); // the column
-      light(lm(cx + 2.1, 11, cz, 0.25, 14, 3), 4); light(lm(cx, 11, cz + 2.1, 3, 14, 0.25), 4); // its mirror panels, on the two faces the camera sees: dark by day (the cream horses show against them), lit at night (the horses stand dark against them)
-      disc(cx, cz, 25, 2.2, 2.06);                                                             // and the floor under the canopy glows at night, so the horses stand out against it
-      for (let k = 0; k < 32; k++) {                                                           // bulbs under the scallops, on the side the camera sees
-        const a = (k + 0.5) * Math.PI / 16 - Math.PI;
-        if (facing(a)) bulb(cx + (CR - 0.4) * Math.cos(a), CH - 2, cz + (CR - 0.4) * Math.sin(a), k % 2);
+      v.box(cx - 1, CH + 5, cz - 1, cx, CH + 6, cz, C.gold);                                   // finial
+      for (let y = 2; y < CH; y++) v.box(cx - 1, y, cz - 1, cx, y, cz, y === 2 || y === CH - 1 ? C.gold : C.plum); // the column, 2 x 2
+      light(lm(cx + 1.1, 7.5, cz, 0.25, 9, 2), 3); light(lm(cx, 7.5, cz + 1.1, 2, 9, 0.25), 3); // its lit mirror panels, on the two faces the camera sees: warm all day
+      disc(cx, cz, 17, 2.2, 2.06);                                                             // the floor under the canopy glows at night
+      for (let k = 0; k < 24; k++) {                                                           // bulbs under the scallops, on the side the camera sees
+        const a = (k + 0.5) * Math.PI / 12 - Math.PI;
+        if (facing(a)) { carB.push([lights.length, a]); bulb(cx + (CR - 0.3) * Math.cos(a), CH - 2, cz + (CR - 0.3) * Math.sin(a), k % 2); }
       }
-      for (let k = 0; k < 16; k++) {                                                           // the rounding boards: a lit panel on each plum stripe of the canopy's edge, warm all day
-        const a = (k + 0.5) * Math.PI / 8 - Math.PI;
-        if (k % 2 === 0 && facing(a)) light(lm(cx + (CR + 0.1) * Math.cos(a), CH + 0.5, cz + (CR + 0.1) * Math.sin(a), 0.3, 0.8, 3, -a), 0);
+      for (let k = 0; k < 12; k++) {                                                           // the rounding boards: a lit panel on each plum stripe of the canopy's edge, warm all day
+        const a = (k + 0.5) * Math.PI / 6 - Math.PI;
+        if (k % 2 === 0 && facing(a)) light(lm(cx + (CR + 0.1) * Math.cos(a), CH + 0.5, cz + (CR + 0.1) * Math.sin(a), 0.3, 0.8, 2.4, -a), 0);
       }
-      for (let k = 0; k < 12; k++) { const a = (k + 0.5) * Math.PI / 6 - Math.PI; if (facing(a)) bulb(cx + 9.4 * Math.cos(a), CH + 1.6, cz + 9.4 * Math.sin(a), k % 2 ? 3 : 0); } // a ring on the roof
-      disc(cx, cz, 44, 1.4);                                                                   // a warm ring on the snow round it at night
+      for (let k = 0; k < 8; k++) { const a = (k + 0.5) * Math.PI / 4 - Math.PI; if (facing(a)) bulb(cx + 6 * Math.cos(a), CH + 1.6, cz + 6 * Math.sin(a), k % 2 ? 3 : 0); } // a ring on the roof
+      disc(cx, cz, 30, 1.4);                                                                   // a warm ring on the snow round it at night
     }
-    const horseM = [[], []];
-    for (let k = 0; k < 4; k++) {
-      const a = Math.PI / 4 + k * Math.PI / 2, up = k % 2;                                     // the front one side-on to the camera, against the dark mirrors; alternately up a voxel (round 2 moves them)
-      horseM[k % 2].push(lm(cx + 8.5 * Math.cos(a), 2 + up, cz + 8 * Math.sin(a), 1, 1, 1, -a - Math.PI / 2)); // facing along the way round
-    }
+    const horseM = [[], []];                                                                   // placed each frame by runFair; this is the start
+    for (let k = 0; k < NH; k++) { const a = k * 2 * Math.PI / NH; horseM[k % 2].push(lm(cx + HR * Math.cos(a), 2.3, cz + HR * Math.sin(a), 1, 1, 1, -a - Math.PI / 2)); }
 
     /* the big top, upper left: wide red and cream stripes on the walls and the roof, a scalloped edge, a glowing doorway facing the
        camera with teal flaps pulled back, a gold pole and one amber flag (approved in round 1) */
@@ -1625,6 +1648,14 @@ export function buildVillage(world) {
         if (Math.cos(a - Math.PI / 4) > 0) bulb(hx + 6.6 * Math.cos(a), TOP - Math.round(t * DROP) + 2, hz + 6.6 * Math.sin(a), k % 2 ? 2 : 3);
       }
       disc(hx + 3, hz + 3, 20);
+      // the slide's surface glows softly at dusk and night (soft discs on it, by lampOn), top to ground and along the run-out
+      for (let t = 0.5 / 24; t < TURNS; t += 1 / 24) { const a = A0 - 2 * Math.PI * t; disc(hx + 5.1 * Math.cos(a), hz + 5.1 * Math.sin(a), 4.4, 2.6, TOP - Math.round(t * DROP) + 1.06); }
+      for (let ox = 0.5; ox < 13; ox += 1.5) disc(hx + ox + 0.5, hz + 5.5, 4.4, 2.6, 2.06);
+      for (let t = 0.5 / 28; t < TURNS; t += 1 / 28) {                                         // and a soft upright glow along its edge on the side the camera sees
+        const a = A0 - 2 * Math.PI * t;
+        if (Math.cos(a - Math.PI / 4) > 0.1) { discs.push(lm(hx + 6.9 * Math.cos(a), TOP - Math.round(t * DROP) + 0.8, hz + 6.9 * Math.sin(a), 3.2, 2.6, 1, Math.PI / 4)); discK.push(1.6); }
+      }
+      for (let ox = 1; ox < 13; ox += 2) { discs.push(lm(hx + ox + 0.5, 1.6, hz + 7.2, 3.2, 2.4, 1, Math.PI / 4)); discK.push(1.6); }
     }
     const helterFoot = [hx + 14, hz + 5];
 
@@ -1661,7 +1692,7 @@ export function buildVillage(world) {
     for (let k = 0; k < WN; k++) {
       const a = k * 2 * Math.PI / WN + Math.PI / 2, gx = wx + WR * Math.cos(a), gy = HH + WR * Math.sin(a);
       gondolaM[k % 2].push(lm(gx, gy, wzm + 0.5));
-      gondolaL.push(lm(gx, gy - 5, wzm + 0.5, 7.3, 1.6, 7.3));                               // its lit window band, all round the cab
+      gondolaL.push(lm(gx, gy - 5, wzm + 0.5, 7.3, 1.6, 7.1));                               // its lit window band, all round the cab
     }
     const wheelFoot = [wx + 7, wzm + 7];
 
@@ -1685,6 +1716,7 @@ export function buildVillage(world) {
         box(1, 9, 2, 5, 14, 3, C.cream); box(2, 14, 2, 4, 14, 3, C.cocoa); box(6, 10, 2, 7, 13, 3, C.cream); box(6, 11, 3, 6, 12, 3, C.cocoa);
       },
     };
+    const steamAt = new THREE.Vector3();
     const fstall = (sx, sy, rot, n, sign) => {
       const [X, Z] = P(sx, sy), [ox, oz] = turn(3.5, 2.5, rot), m = fm(Math.round(X - ox), Math.round(Z - oz), rot), { box, put, at } = m;
       const awn = AWN_F[n], goods = GOODS_F[n];
@@ -1701,12 +1733,13 @@ export function buildVillage(world) {
       { const p = at(3.5, 4, 1.15); light(lm(p.x, p.y, p.z, rot % 2 ? 0.3 : 5, 3, rot % 2 ? 5 : 0.3), 0); } // a warm lit back wall inside the booth
       { const p = at(3.5, 0, 8.5); disc(p.x, p.z, 12, 1.3); }
       if (sign) SIGNS[sign](m);
+      if (sign === 'mug') { const p = at(3.5, 15, 2.5); steamAt.set(FX + p.x, p.y, FZ + p.z); } // where the steam rises (world coordinates, like the smoke)
       const f = at(3.5, 0, 9); return [f.x, f.z];
     };
     const bow = k => 2 * Math.sin(Math.PI * k / 3);                                          // the left row's gentle curve, world units out toward its lane
     const leftFronts = [], rightFronts = [];
-    for (let k = 0; k < 4; k++) leftFronts.push(fstall(-53 + 7.6 * k + 1.41 * bow(k), -30.5 + 3.8 * k - 0.71 * bow(k), 1, k, [null, 'cane', null, 'star'][k]));
-    [[14, -27], [26, -29.5], [38, -31]].forEach(([sx, sy], k) => rightFronts.push(fstall(sx, sy, 0, 4 + k, [null, 'mug', null][k])));
+    for (let k = 0; k < 4; k++) leftFronts.push(fstall(-48 + 7.6 * k + 1.41 * bow(k), -30.5 + 3.8 * k - 0.71 * bow(k), 1, k, [null, 'cane', null, 'star'][k]));
+    [[10, -27], [22, -29.5], [34, -31]].forEach(([sx, sy], k) => rightFronts.push(fstall(sx, sy, 0, 4 + k, [null, 'mug', null][k])));
 
     /* the back fence (round 1c): low post and rail like the village's (2 x 2 posts 4 high every 6 with snow on top, one rail 2 high), in two
        straight runs on the world axes from the left woods up to a peak behind the helter-skelter and down to the right woods; well behind
@@ -1729,7 +1762,7 @@ export function buildVillage(world) {
 
     /* paths: over the crossing and in through the arch, along the right-hand lane to the merry-go-round, round it, down the left-hand
        lane, and out to each of the rides */
-    const cFront = [cx + 10, cz + 10], cLeft = [cx - 4, cz + 14], cBack = [cx - 12, cz - 6], cRight = [cx + 14, cz - 4];
+    const cFront = [cx + 7, cz + 7], cLeft = [cx - 3, cz + 10], cBack = [cx - 9, cz - 4], cRight = [cx + 10, cz - 3];
     trodden([archIn, rightFronts[2], rightFronts[1], rightFronts[0], cFront], 6);
     trodden([cFront, cLeft, leftFronts[3], leftFronts[2], leftFronts[1], leftFronts[0]], 5);
     trodden([cBack, [bigTopDoor[0] + 2, bigTopDoor[1] + 2]], 5);
@@ -1753,7 +1786,10 @@ export function buildVillage(world) {
     const gondolas = FAIR_GEO.gondola.map((geo, i) => mk(geo, gondolaM[i])), horses = FAIR_GEO.horse.map((geo, i) => mk(geo, horseM[i]));
     g.add(fg);
     fair = { lampM, kinds, spillMesh: null, poolMesh, spillK: [], poolK, nSpill: 0, nPool: poolL.length, wheelBulbs: { mesh: wheelM, kinds: wheelK },
-      discs: { mesh: discMesh, k: discK }, gondolas, horses };
+      discs: { mesh: discMesh, k: discK }, gondolas, horses, clock: 0,
+      car: { x: cx, z: cz, r: HR, n: NH, bulbs: carB }, wheel: { x: wx, y: HH, z: wzm + 0.5, r: WR, n: WN } };
+    runFair(0);
+    for (let k = 0; k < WS_PUFFS; k++) steamAt.toArray(puffO, (nHouse + STEAM + k) * 3);   // the hot chocolate's steam: the vent's puffs
     g.userData.fair = true;
   }
 
@@ -2406,6 +2442,7 @@ export function buildVillage(world) {
     workshopClock(c) { if (!ws) return null; if (c !== undefined) { ws.clock = c; ws.headK.fill(-1); runWorkshop(0); } return ws.clock; },
     setViewHalf(h) { viewHalf = h; },                      // main: half the width of what the window shows, in screen units (wide windows keep the village drawn longer)
     calm(on) { smoke.visible = !on; still = on; },
+    fairClock(t) { if (fair) { if (t !== undefined) { fair.clock = ((t % FAIR_LOOP) + FAIR_LOOP) % FAIR_LOOP; runFair(0); } return fair.clock; } return null; }, // test hook: set the fair's movement clock (s)
     boatState: () => sea ? sea.boats.map(b => ({ y: b.grp.position.y - b.p[1], roll: b.grp.rotation.x })) : null,   // test hook: each boat's rise (voxels) and roll (radians)
     holdTrain(on) { trainHold = on; },
     // test hook: over every sea cell, the biggest colour channel written, the biggest rise of any channel over the cell's base colour, and the biggest lamp weight
@@ -2514,7 +2551,9 @@ export function buildVillage(world) {
       }
       if (fair) { // the wheel's rim bulbs: their own mesh (round 2 turns them with the gondolas), the same twinkle as the fair's other bulbs
         const { mesh, kinds: wk } = fair.wheelBulbs;
-        for (let i = 0; i < wk.length; i++) mesh.setColorAt(i, fairBulb(wk[i]));
+        runFair(dt);
+        for (let i = 0; i < wk.length; i++) mesh.setColorAt(i, fairBulb(wk[i]).multiplyScalar(fairChase(i * 2 * Math.PI / wk.length, 4, 20)));
+        for (const [i, a] of fair.car.bulbs) fair.lampM.setColorAt(i, fairBulb(fair.kinds[i]).multiplyScalar(fairChase(a, 3, 8)));
         col.copy(DARK).lerp(WARM, 0.72 + 0.28 * lampOn);                                // after them, the gondolas' window bands: warm like the village's windows
         for (let i = wk.length; i < mesh.count; i++) mesh.setColorAt(i, col);
         mesh.instanceColor.needsUpdate = true;
@@ -2529,8 +2568,8 @@ export function buildVillage(world) {
 
       const trainVisible = train.state !== 'gap' && !hideTrainTest;
       const steamOn = trainVisible && !train.inside;
-      const ventOn = ws ? true : sea ? train.state === 'dwell' && train.inside && trip.kind === 'seaside' : false;
-      for (const [g, lo, n, on, gap] of [[0, nHouse, STEAM, steamOn, 0.25], [1, nHouse + STEAM, WS_PUFFS, ventOn, 0.5]]) {
+      const ventOn = ws || fair ? true : sea ? train.state === 'dwell' && train.inside && trip.kind === 'seaside' : false;
+      for (const [g, lo, n, on, gap] of [[0, nHouse, STEAM, steamOn, 0.25], [1, nHouse + STEAM, WS_PUFFS, ventOn, fair ? 1.6 : 0.5]]) {
         reviveIn[g] -= dt;
         if (on && reviveIn[g] <= 0) for (let i = lo; i < lo + n; i++) if (puffDead[i]) {
           puffDead[i] = 0; puffAge[i] = 0; reviveIn[g] = gap;

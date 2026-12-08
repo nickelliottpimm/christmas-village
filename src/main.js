@@ -336,6 +336,7 @@ window.__village = {
   hideTrain: on => village.hideTrain(on),  // test: hide the train and its steam, to compare frames with and without it
   // test: put the view at X along the trip's line (hold still first), or count the woods' trees
   view: (X, kind) => { village.setView(X, kind); placeSun(); },
+  fairClock: t => village.fairClock(t),
   woodsStats: () => village.woodsStats(),
   flakeU: n => flakes.slice(0, n).map(f => f.u), // the first n flakes' positions along the screen's x axis (world space)
   // render now and return the picture as pixels, for comparing frames

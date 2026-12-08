@@ -1,55 +1,66 @@
-# Handoff: Christmas fair, round 1c (framing, for your approval)
+# Handoff: Christmas fair, round 2 (smaller merry-go-round, then movement; for your approval)
 
 Branch: `claude/fair`. **Not merged.** `main` and every other branch are untouched.
 
-Round 1b is recorded as approved in SCOPE.md (4 + 3 stalls, round helter-skelter, horses), alongside round 1's approvals.
+Round 1c is recorded as approved in SCOPE.md (fence behind the wheel, lanterns, dark tower, star sign), except the merry-go-round's size, which this round changes.
 
 ## What changed
-1. **Back fence.** A low post-and-rail fence like the village's:
-   - 2 x 2 timber posts, 4 high, every 6, with snow on top, and one rail 2 high. Nothing under 2 voxels across.
-   - Two straight runs on the world axes, from the left woods up to a peak behind the helter-skelter (about +42 on screen) and down to the right woods.
-   - It passes behind every ride and touches none.
-   - It sits that far back because it has to clear the big top's back edge and the wheel's back feet by 6 or more, with the peak behind the helter-skelter. As a result it shows behind the big top's roof and behind the wheel's upper spokes (see question 1).
-   - No fence at the front: the line and the train are clear.
-2. **Pines behind the fence.** A loose, ragged line of the woods' mixed pine sizes, with a few gaps, joining the two corner woods.
-   - It is thinner than the corner woods, so the rides stay the loudest thing.
-   - No pines stand behind the wheel, so its rim and spokes read against snow.
-   - Nothing changed in front of the fence: open snow.
-3. **Six lantern posts** just inside the fence, where it shows between the rides: three on each run, including one either side of the helter-skelter.
-   - Each is a dark post with a lantern that is glass by day and lit at dusk and night, with a small soft glow on the snow.
-   - Same lamp kind as the village lamps. No new real lights.
-4. **Star sign:** a chunky gold five-point star replaces the pretzel.
-5. **Helter-skelter slide:** the slide's surface is now a bright warm yellow (new colour `butter`) with an amber edge.
-   - The tower's stripes are two teals now (the cream went), so the slide reads as a slide and not as rings, by day and at night.
-6. **Tools:** `tools/pan-check.js` takes `fair` as an extra argument, to test panning along the fair's line (CLAUDE.md updated).
-7. **SCOPE.md:** round 1b is marked approved, and there's a new "round 1c: framing" section (fence, pines, lanterns, star, slide, budget, shimmer check).
+1. **Merry-go-round at two-thirds the size,** in the same place.
+   - Base radius 8 (was 12). Canopy radius 7.5 at 13 high (was 11 at 20). The finial now tops out at 19 (was 28). It now sits in scale beside the stalls and the train.
+   - **Horses are six small simple shapes** on gold poles, in two coats (cream, amber). They no longer read as horses; the 1b rule is dropped.
+   - **Still the warmest, best-lit thing:**
+     - 24 bulbs round the canopy's edge;
+     - lit rounding boards;
+     - a ring of bulbs on the roof;
+     - a lit centre (the column's mirror panels, now warm all day);
+     - a glowing floor and a soft warm ring on the snow at dusk and night.
+   - **Lanes closed up:** the left stalls moved 5 right and the right stalls 4 left. The paths round the ride are scaled to it, so both lanes still lead to it.
+2. **Merry-go-round movement:**
+   - Horses and poles go round once every **16 s**, each bobbing gently (0.6 up and down over 4 s, staggered).
+   - Roof, canopy, column and base stay still.
+   - **Canopy bulbs chase slowly:** three soft crests go round in 8 s, the same way as the horses. Each bulb swells from 0.55 to full and back. None goes off, and nothing flashes.
+3. **Ferris wheel movement:**
+   - The 8 gondolas and their lit windows go round once every **40 s**, always upright. Frame, spokes and hub stay still.
+   - The cabs hang between the two rims, so they pass the spokes without clipping.
+   - **Rim bulbs chase gently:** four crests, once round in 20 s.
+4. **Hot chocolate steam:** slow puffs rise from the mug sign (one every 1.6 s, each lasting 5 s), drifting like the chimney smoke. They reuse the smoke mesh, so there is no new draw call.
+5. **Helter-skelter slide glows at dusk and night:**
+   - soft glow discs lie on the slide surface every 1/24 of a turn, from top to ground and along the run-out;
+   - soft upright glows run along its outer edge on the side you see.
+   - Nothing glows by day. No new real lights.
+6. **One movement clock** loops every 80 s, exactly 5 merry-go-round turns and 2 wheel turns. It never grows and is seamless over hours. Test hook: `__village.fairClock(t)`.
+7. **New tool:** `tools/fair-turns.js` makes frame sheets of one wheel turn and one merry-go-round turn, at dusk and night (CLAUDE.md updated).
+8. **SCOPE.md:** 1c is marked approved. A new "round 2" section records the size, the movement and the timings.
 
 ## Checked
-- **Draw calls:** the fair stop has 39 (38 without the shadow pass), unchanged from 1b. The village halt has 53 (39), so the fair is under it on both counts.
-  - The fence is in the fair's voxel mesh, the lanterns are in its light mesh, and the pines use the existing tree meshes.
-  - Triangles: 257k (1b: 240k).
+- **Draw calls:** the fair stop has 39 (38 without the shadow pass), the same as 1c. The village halt has 53 (39), so the fair is under it on both counts.
+  - Moving parts are matrices in the existing instanced meshes.
+  - Triangles: 250k (1c: 257k).
   - Programs stay at 14 and point lights at 4.
-  - Heap after each trip: 27.2 to 28.8 MB.
-- **Shimmer:** pan-check along the fair's line, by day and night. Gliding in and at the stop, 0 interior pixels differ over 6 one-pixel pans. At one place 2 pixels differ, at the big top's base, which is unchanged since round 1. Nothing differs along the fence.
-- **track-check: pass** for all three kinds, over 9 trips at 8 window shapes. No track is away from the line, nothing is built twice, and there are no gaps.
-- **cycle-check: pass.** 3 cycles (27 visits, 3836 s simulated) ran in order, with no state stuck for longer than 64 s. Heap at each return to the village was 21.2 to 22.4 MB and levels off. The W and G overrides are each taken next.
-- **crt-check:** 0 pixels differ at 1280x720. At 1920x1080 one run showed a single pixel and the rerun showed 0. The same one-pixel flicker came and went in round 1b, and the village it checks is unchanged.
-- **Look, judged in the screenshots** (normal and CRT squeezed to 4:3, day, dusk and night):
-  - the fair reads as enclosed at the back;
-  - every ride stands out against the fence and pines (wheel spokes checked close up);
-  - the lanterns glow softly at dusk and night;
-  - the slide is a bright band on a dark tower.
+  - Heap after each trip: 27.4 to 28.7 MB.
+- **Shimmer:** pan-check along the fair's line, by day and night. Gliding in and at the stop, 0 interior pixels differ over 6 one-pixel pans. At one place 2 pixels differ, at the big top's base, the same as in rounds 1 to 1c.
+- **track-check: pass** for all three kinds, over 9 trips at 8 window shapes (17,433 frames). No track is away from the line, nothing is built twice, and there are no gaps.
+- **cycle-check: pass.** 3 cycles (27 visits, 3834 s simulated) ran in order, with no state stuck for longer than 64 s. Heap at each return to the village was 21.1 to 22.3 MB and levels off. The W and G overrides each work.
+- **crt-check:** 0 pixels differ at 1280x720 and at 1920x1080. C toggles without a reload.
+- **Look, judged in the screenshots and frame sheets** (normal and CRT squeezed to 4:3, day, dusk and night):
+  - the merry-go-round is in scale with the stalls and train;
+  - it glows warm at dusk and night;
+  - its bulbs visibly travel between frames;
+  - the gondolas stay upright and pass between the rims without clipping;
+  - the slide is a gold spiral from top to ground at night;
+  - steam shows above the mug.
 - **Screenshots** in `handoff/` (old ones replaced):
   - Fair: day, dusk and night in normal and CRT (also squeezed to 4:3), plus a safe-area shot and one taken while arriving.
+  - Frame sheets: `fair-wheel-turn-{dusk,night}.png` (12 frames over 40 s) and `fair-carousel-turn-{dusk,night}.png` (8 frames over 16 s, 2x).
   - Village: day, dusk and night in normal and CRT squeezed, unchanged.
 - No console errors in any run.
 
 ## Not checked
-- Real GPU, TV or phone; everything ran in software GL.
-- **Hitch while building:** the fair is built off screen while the view glides, and its slowest step is now 139 ms in software GL (1b: 102; the seaside's is about 200). It should be shorter on real hardware, but it's worth watching on the TV.
-- No real-time frame-rate run (`fps-check`) and no 6-hour soak with the fair in the cycle.
+- **Real GPU, TV or phone.** Everything ran in software GL, so I judged smoothness from frame sheets, not from watching it live. Worth a look on the TV for any jitter.
+- **Hitch while building:** the fair's slowest build step is 149 ms in software GL (1c: 139; the seaside's is about 230).
+- **Long runs:** no real-time frame-rate run (`fps-check`) and no 6-hour soak with the fair in the cycle. The movement clock wraps every 80 s, so it shouldn't drift.
 
 ## Questions for you
-1. **The fence behind the wheel:** it crosses behind the upper spokes as a thin band. The spokes still read, but would you rather the right run stop short of the wheel, or drop behind the wheel's top?
-2. **Lanterns:** two flank the helter-skelter's top at the peak, like gateposts. Keep them, or move them out toward the sides?
-3. **The slide on a dark tower:** the tower lost its cream stripes so the slide could be the brightest thing on it. OK?
+1. **Horses at night:** against the lit centre they read as dark shapes moving round, not as horses. Is that OK, or would you like them lighter (cream all round) so they catch the light?
+2. **Speeds:** 16 s and 40 s a turn, chases of 8 s and 20 s. Is that sleepy enough, or too slow to notice from the sofa?
+3. **Steam at night:** it's grey and faint after dark, like the chimney smoke. Keep it, or warm it slightly from the stall's light?
