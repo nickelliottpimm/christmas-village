@@ -1,66 +1,65 @@
-# Handoff: Christmas fair, round 2 (smaller merry-go-round, then movement; for your approval)
+# Handoff: Christmas fair, round 3 (big top lights, plus travel shadows for all scenes; for your approval)
 
 Branch: `claude/fair`. **Not merged.** `main` and every other branch are untouched.
 
-Round 1c is recorded as approved in SCOPE.md (fence behind the wheel, lanterns, dark tower, star sign), except the merry-go-round's size, which this round changes.
+Round 2 is recorded as approved in SCOPE.md (merry-go-round size, movement and speeds, horses as dark shapes at night, steam, glowing slide).
 
 ## What changed
-1. **Merry-go-round at two-thirds the size,** in the same place.
-   - Base radius 8 (was 12). Canopy radius 7.5 at 13 high (was 11 at 20). The finial now tops out at 19 (was 28). It now sits in scale beside the stalls and the train.
-   - **Horses are six small simple shapes** on gold poles, in two coats (cream, amber). They no longer read as horses; the 1b rule is dropped.
-   - **Still the warmest, best-lit thing:**
-     - 24 bulbs round the canopy's edge;
-     - lit rounding boards;
-     - a ring of bulbs on the roof;
-     - a lit centre (the column's mirror panels, now warm all day);
-     - a glowing floor and a soft warm ring on the snow at dusk and night.
-   - **Lanes closed up:** the left stalls moved 5 right and the right stalls 4 left. The paths round the ride are scaled to it, so both lanes still lead to it.
-2. **Merry-go-round movement:**
-   - Horses and poles go round once every **16 s**, each bobbing gently (0.6 up and down over 4 s, staggered).
-   - Roof, canopy, column and base stay still.
-   - **Canopy bulbs chase slowly:** three soft crests go round in 8 s, the same way as the horses. Each bulb swells from 0.55 to full and back. None goes off, and nothing flashes.
-3. **Ferris wheel movement:**
-   - The 8 gondolas and their lit windows go round once every **40 s**, always upright. Frame, spokes and hub stay still.
-   - The cabs hang between the two rims, so they pass the spokes without clipping.
-   - **Rim bulbs chase gently:** four crests, once round in 20 s.
-4. **Hot chocolate steam:** slow puffs rise from the mug sign (one every 1.6 s, each lasting 5 s), drifting like the chimney smoke. They reuse the smoke mesh, so there is no new draw call.
-5. **Helter-skelter slide glows at dusk and night:**
-   - soft glow discs lie on the slide surface every 1/24 of a turn, from top to ground and along the run-out;
-   - soft upright glows run along its outer edge on the side you see.
-   - Nothing glows by day. No new real lights.
-6. **One movement clock** loops every 80 s, exactly 5 merry-go-round turns and 2 wheel turns. It never grows and is seamless over hours. Test hook: `__village.fairClock(t)`.
-7. **New tool:** `tools/fair-turns.js` makes frame sheets of one wheel turn and one merry-go-round turn, at dusk and night (CLAUDE.md updated).
-8. **SCOPE.md:** 1c is marked approved. A new "round 2" section records the size, the movement and the timings.
+1. **Travel shadows, every trip** (village, woods, workshop, seaside, fair):
+   - **As the view sets off,** the ground shadows fade out over 1 s.
+     - Meanwhile the shadow map is held: no redraws, and it slides with the scenery, so what's left of the shadows stays glued while it fades.
+     - While the shadows are hidden, no shadow pass is drawn.
+   - **When the view stands still,** the map is redrawn where the view now is, while the shadows are fully out. Only then do they fade back in over 1 s, so nothing pops.
+   - **Strength only:** the fade uses the shadows' strength setting. Nothing is switched off and no shaders recompile (programs stay at 14).
+   - **Whenever the view is still,** the shadows behave exactly as before.
+   - **Two small fixes so the fade never fires needlessly:**
+     - The view now settles exactly on its stop, so its last half-pixel step happens while the shadows are still out.
+     - **Seaside:** the view now holds still on the coast while the train is in the station. Before, the train turning round crept the view 1 unit left about 3 s after arrival. That creep would have dimmed the shadows again for 2 s.
+2. **Big top lights:**
+   - A string of small warm bulbs round the eave: amber and cream in turn, 40 round, the ones on the side you see.
+   - Three strings running straight from the eave up to the top of the pole under the flag, like guy lines: one at the front and one either side.
+   - All lit by day, dusk and night with the village's gentle twinkle.
+   - A slightly stronger doorway glow: a stronger pool in front of the door, plus a soft disc on the snow.
+   - No wall washes and no new real lights. The merry-go-round is still the warmest thing.
+3. **Tools:**
+   - `tools/shadow-check.js` runs whole trips frame by frame and checks the fade.
+   - `tools/shadow-shots.js` shoots a day trip gliding in, returning and still.
+   - New test hook: `__village.shadowState()`. CLAUDE.md is updated.
+4. **SCOPE.md:** round 2 is marked approved, and there's a new round 3 section (the travel shadow fade, the seaside hold and the big top lights).
 
 ## Checked
-- **Draw calls:** the fair stop has 39 (38 without the shadow pass), the same as 1c. The village halt has 53 (39), so the fair is under it on both counts.
-  - Moving parts are matrices in the existing instanced meshes.
-  - Triangles: 250k (1c: 257k).
+- **Shadow check: pass, for all three trips** (workshop with its woods, seaside, fair), starting in the morning so the first stop is by day. Every frame was rendered.
+  - **No shadow redraw while the shadows showed and the view moved.**
+  - Shadows show only in the first second of each departure (27 to 35 frames, fading out).
+  - **At each of the 6 stops,** including the return to the village, the map was redrawn at strength 0. The shadows were full 1 s later, and the view took no step after the stop.
+  - The strength changes by at most 0.05 per frame, so the fade is smooth.
+  - Shadows were at full strength in every frame where the view stood still.
+- **Draw calls:** the fair stop has 39 (38 without the shadow pass), unchanged. The village halt has 53 (39), so the fair is under it on both counts.
+  - Triangles: 250k.
   - Programs stay at 14 and point lights at 4.
-  - Heap after each trip: 27.4 to 28.7 MB.
-- **Shimmer:** pan-check along the fair's line, by day and night. Gliding in and at the stop, 0 interior pixels differ over 6 one-pixel pans. At one place 2 pixels differ, at the big top's base, the same as in rounds 1 to 1c.
-- **track-check: pass** for all three kinds, over 9 trips at 8 window shapes (17,433 frames). No track is away from the line, nothing is built twice, and there are no gaps.
-- **cycle-check: pass.** 3 cycles (27 visits, 3834 s simulated) ran in order, with no state stuck for longer than 64 s. Heap at each return to the village was 21.1 to 22.3 MB and levels off. The W and G overrides each work.
-- **crt-check:** 0 pixels differ at 1280x720 and at 1920x1080. C toggles without a reload.
-- **Look, judged in the screenshots and frame sheets** (normal and CRT squeezed to 4:3, day, dusk and night):
-  - the merry-go-round is in scale with the stalls and train;
-  - it glows warm at dusk and night;
-  - its bulbs visibly travel between frames;
-  - the gondolas stay upright and pass between the rims without clipping;
-  - the slide is a gold spiral from top to ground at night;
-  - steam shows above the mug.
+  - Heap after each trip: 27.0 to 28.7 MB.
+  - Slowest build step at the fair: 129 ms.
+- **Pan check along the fair's line, day and night:** the same result as every round. 0 interior pixels differ gliding in and at the stop, and 2 differ at one place (the big top's base).
+- **Track check: pass**, rerun after the seaside fix. 9 trips at 8 window shapes, with no track away from the line, nothing built twice and no gaps.
+- **Cycle check: pass.** 27 visits in order, heap levels off at 21 to 22 MB, and the W and G keys each work.
+- **CRT check:** 0 pixels differ at 1280x720 and at 1920x1080.
+- **Look:**
+  - At night and dusk, in normal and in CRT squeezed to 4:3, the big top reads as lit and inviting. Its eave string and guy lines show clearly. The merry-go-round's glowing floor and ring keep it the warmest.
+  - By day the bulbs show as warm dots on the stripes.
+  - The doorway glow is stronger but not hot (a first try was nearly white and I toned it down).
 - **Screenshots** in `handoff/` (old ones replaced):
   - Fair: day, dusk and night in normal and CRT (also squeezed to 4:3), plus a safe-area shot and one taken while arriving.
-  - Frame sheets: `fair-wheel-turn-{dusk,night}.png` (12 frames over 40 s) and `fair-carousel-turn-{dusk,night}.png` (8 frames over 16 s, 2x).
+  - The round 2 frame sheets, regenerated.
+  - `travel-shadows-fair-{1-gliding,2-returning,3-still}.png`: by day, gliding in with no shadows, half a second after the stop at half strength, then full.
   - Village: day, dusk and night in normal and CRT squeezed, unchanged.
 - No console errors in any run.
 
 ## Not checked
-- **Real GPU, TV or phone.** Everything ran in software GL, so I judged smoothness from frame sheets, not from watching it live. Worth a look on the TV for any jitter.
-- **Hitch while building:** the fair's slowest build step is 149 ms in software GL (1c: 139; the seaside's is about 230).
-- **Long runs:** no real-time frame-rate run (`fps-check`) and no 6-hour soak with the fair in the cycle. The movement clock wraps every 80 s, so it shouldn't drift.
+- **Real GPU, TV or phone.** Everything ran in software graphics. Worth watching a departure and an arrival on the TV by day.
+- **What was rerun after the seaside fix:** the budget, pan, cycle and CRT checks and the scene screenshots ran just before it. The shadow and track checks reran after it. The fix only changes where the view rests while the seaside train is in the station.
+- **Long runs:** no real-time frame-rate run and no 6-hour soak.
 
 ## Questions for you
-1. **Horses at night:** against the lit centre they read as dark shapes moving round, not as horses. Is that OK, or would you like them lighter (cream all round) so they catch the light?
-2. **Speeds:** 16 s and 40 s a turn, chases of 8 s and 20 s. Is that sleepy enough, or too slow to notice from the sofa?
-3. **Steam at night:** it's grey and faint after dark, like the chimney smoke. Keep it, or warm it slightly from the stall's light?
+1. **Fade timing:** shadows fade out over the first second of the glide, so you'll still see them slide for a moment as the view sets off (they're glued to the scenery, so they don't jump). Is that OK, or should they be gone before the view moves?
+2. **Guy-line bulbs on the big top:** three strings, front and either side. Keep all three, or only the two side ones (the front one runs down over the doorway)?
+3. **Seaside:** the view now stays put on the coast while the train turns round in the station (before, it crept 1 unit left). Fine?

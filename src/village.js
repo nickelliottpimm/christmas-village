@@ -912,7 +912,7 @@ export function buildVillage(world) {
   const LOOPS = { workshop: loopOf(LINES.workshop), fair: loopOf(LINES.fair) }, TRIP_DWELL = [30, DWELL_TRIP];
   // kind: 'workshop' or 'fair' (the loops) or 'seaside' (out and back). The schedule (VISITS) says which; a trip asked for by key
   // (wantKind) takes that kind, and J (no kind) takes the next of JOURNEYS after the last kind taken (the first J: the workshop).
-  const trip = { active: false, want: false, wantKind: null, kind: null, last: 'fair', camX: 0, shownX: 0, villageX: 0, villageShown: true, loops: 0 };
+  const trip = { gliding: false, target: 0, seaHeld: false, active: false, want: false, wantKind: null, kind: null, last: 'fair', camX: 0, shownX: 0, villageX: 0, villageShown: true, loops: 0 };
   const nextJourney = () => JOURNEYS[(JOURNEYS.indexOf(trip.last) + 1) % JOURNEYS.length];
   // the seaside's stops: deep inside the covered station (SEA_STOP, centred so the whole train is hidden), then the
   // village halt on the way home (arriving from the right, stopping like any leftward train)
@@ -1607,13 +1607,20 @@ export function buildVillage(world) {
         if (d <= BR + 1.2) { const top = Math.round(roofH(d)); for (let y = Math.max(8, top - 1); y <= top; y++) v.set(bx + x, y, bz + z, stripe(x, z)); }
         if (d > BR && d <= BR + 1.2 && sector(x, z, 24) % 2) v.set(bx + x, 7, bz + z, stripe(x, z)); // scallops under the eave
       }
-      for (let k = 0; k < 24; k += 2) { const a = (k + 1.5) * Math.PI / 12 - Math.PI; if (facing(a)) bulb(bx + (BR + 0.7) * Math.cos(a), 6, bz + (BR + 0.7) * Math.sin(a), (k / 2) % 2); }
+      // round 3: a string of small warm bulbs round the eave, just outside the scallops (amber and cream in turn), and three strings
+      // from the eave up to the top of the pole under the flag, straight like guy lines. Fair bulbs: lit all day, twinkling like the village's
+      for (let k = 0; k < 40; k++) { const a = (k + 0.5) * Math.PI / 20 - Math.PI; if (facing(a)) bulb(bx + (BR + 1.7) * Math.cos(a), 7, bz + (BR + 1.7) * Math.sin(a), k % 2); }
+      for (const a of [Math.PI / 4 - 1.15, Math.PI / 4, Math.PI / 4 + 1.15]) for (let j = 1; j < 10; j++) {
+        const f = j / 10, d = (BR + 1.7) * (1 - f);
+        bulb(bx + d * Math.cos(a), 7 + f * 19, bz + d * Math.sin(a), j % 2);
+      }
       v.box(bx - 1, 22, bz - 1, bx, 25, bz, C.gold); for (let y = 26; y <= 30; y++) v.set(bx, y, bz, C.gold);   // the pole
       v.box(bx + 1, 27, bz, bx + 6, 30, bz, C.amber); v.del(bx + 6, 28, bz); v.del(bx + 6, 29, bz);   // the flag, a notch in its tail
       const dx = Math.cos(doorA), dz = Math.sin(doorA);
       light(lm(bx + (BR - 2.4) * dx, 3, bz + (BR - 2.4) * dz, 7, 6, 0.5, Math.PI / 4), 0);       // the lit inside, seen through the doorway
       v.box(bx + Math.round((BR - 3) * dx) - 3, 0, bz + Math.round((BR - 3) * dz) - 3, bx + Math.round((BR - 3) * dx) + 2, 0, bz + Math.round((BR - 3) * dz) + 2, C.straw); // sawdust inside the door
-      pool(lm(bx + (BR + 4.5) * dx, 0.35, bz + (BR + 4.5) * dz, 12, 9, 1, Math.PI / 4, -Math.PI / 2));
+      pool(lm(bx + (BR + 4.5) * dx, 0.35, bz + (BR + 4.5) * dz, 12, 9, 1, Math.PI / 4, -Math.PI / 2), 1.2);
+      disc(bx + (BR + 2.5) * dx, bz + (BR + 2.5) * dz, 10, 0.55);                               // round 3: a slightly stronger doorway glow on the snow
     }
     const bigTopDoor = [bx + (BR + 3) * Math.cos(Math.PI / 4), bz + (BR + 3) * Math.sin(Math.PI / 4)];
 
@@ -2249,9 +2256,17 @@ export function buildVillage(world) {
       // the seaside: the view settles on the coast before the train reaches the station (eased, from 70 to 20 units
       // short of it), and stays there until the train has come out again
       if (trip.kind === 'seaside') target += (SEA_XC - target) * smooth(SEA_XC - 70, SEA_XC - 20, target);
+      // (round 3) once it has settled on the coast it holds there while the train is in the station: turning round (the loco jumps to the
+      // train's other end) no longer creeps the view a unit, which would fade the shadows out and in again
+      if (trip.kind === 'seaside' && train.inside && (trip.seaHeld || target > SEA_XC - 1e-6)) { trip.seaHeld = true; target = SEA_XC; } else trip.seaHeld = false;
       trip.camX += (target - trip.camX) * Math.min(1, dt * 1.2);
+      // the view still has somewhere to go: main fades the ground shadows out meanwhile. Once the target stands still and the view is
+      // nearly there, it settles exactly on it (its last half-pixel step, if any, now, while the shadows are still held)
+      trip.gliding = Math.abs(target - trip.camX) > 0.15 || Math.abs(target - trip.target) > 1e-4;
+      if (!trip.gliding) trip.camX = target;
+      trip.target = target;
       setVillage(trip.camX > TRIP_L / 2 ? TRIP_L : 0); // swapped while it's far off screen (the scene in between)
-    }
+    } else trip.gliding = false;
     const moved = pan(false);
     // hide the village while it's off screen; its lights stay (the light count is part of every shader, and
     // changing it mid-glide would recompile them all)
@@ -2347,6 +2362,7 @@ export function buildVillage(world) {
     },
     trainState: () => ({ ...train }),
     panning: false,
+    travelling: () => trip.gliding,   // the view is on its way somewhere on a trip (not at a stop): main hides the shadows
     // the J key: take the next train out on a trip (bring one in from the left if the line is empty)
     // kind: 'workshop', 'seaside' or 'fair' for that one; none takes whichever is next
     requestTrip(kind) { trip.want = true; trip.wantKind = kind || null; if (train.state === 'gap') train.timer = Math.min(train.timer, 0.5); },

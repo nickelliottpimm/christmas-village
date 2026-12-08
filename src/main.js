@@ -142,19 +142,44 @@ const WORLD_UP = new THREE.Vector3(0, 1, 0);
 let anchorA = 0, anchorB = 0, lastWX = 0, lastWZ = 0;
 const vOff = village.villageOffset;
 scene.add(sun.target);
+
+/* ---------- travel shadows: faded out while the view travels, back once it stands still ---------- */
+// While the view glides on a trip, redrawn shadows land on a slightly different texel grid each time and the
+// ground's shadows jitter and jump (most of all by day). So as the view sets off they fade out over SHADOW_FADE s,
+// and the map is held: no redraws, the frustum (and the sun's direction) frozen, so what is left of them stays glued
+// to the scenery while it fades. Once the view stands still the map is redrawn where it now is, and only then do
+// they fade back in. Shadow strength is a uniform (sun.shadow.intensity): nothing is switched off, no shader recompiles.
+const SHADOW_FADE = 1;
+const heldOff = new THREE.Vector3();
+let shadowK = 1, shadowHold = false, shadowRedraw = false, shadowDraws = 0;
+function fadeShadows(dt) {
+  if (village.travelling() || (shadowHold && shadowK > 0)) {   // a short glide: the shadows still go right out before the redraw
+    if (!shadowHold) { shadowHold = true; heldOff.copy(sunOff); }
+    shadowRedraw = false;
+    shadowK = Math.max(0, shadowK - dt / SHADOW_FADE);
+  } else if (shadowHold) {   // just stopped: redraw in the right place (placeSun, then the next render), fade in after
+    shadowHold = false; shadowRedraw = true; renderer.shadowMap.needsUpdate = true;
+  } else if (!shadowRedraw) shadowK = Math.min(1, shadowK + dt / SHADOW_FADE);
+  sun.shadow.intensity = shadowK * shadowK * (3 - 2 * shadowK);   // eased at both ends
+}
+
 function placeSun() {
+  if (shadowHold) sunOff.copy(heldOff);   // held: the sun's direction as the map was drawn (applySky sets it again next step)
   sunDir.copy(sunOff).normalize();
   sunR.crossVectors(WORLD_UP, sunDir).normalize();
   sunU.crossVectors(sunDir, sunR);
   // the view's centre, relative to the village (the only thing casting shadows), so the shadow grid stays aligned to it
   // wherever it stands: the village arriving one loop on gets the same shadow texels as at home
   sunP.set(-world.position.x - vOff.x, 0, -world.position.z - vOff.z);
-  const a = Math.round(sunP.dot(sunR) / SHADOW_STEP), b = Math.round(sunP.dot(sunU) / SHADOW_STEP);
-  if (a !== anchorA || b !== anchorB) { anchorA = a; anchorB = b; renderer.shadowMap.needsUpdate = true; }
-  sunP.copy(sunR).multiplyScalar(a * SHADOW_STEP).addScaledVector(sunU, b * SHADOW_STEP).add(vOff).add(world.position);
+  let moved = false;
+  if (!shadowHold) {   // held: the frustum keeps its old snap and slides with the world
+    const a = Math.round(sunP.dot(sunR) / SHADOW_STEP), b = Math.round(sunP.dot(sunU) / SHADOW_STEP);
+    if (a !== anchorA || b !== anchorB) { anchorA = a; anchorB = b; moved = true; renderer.shadowMap.needsUpdate = true; }
+  }
+  sunP.copy(sunR).multiplyScalar(anchorA * SHADOW_STEP).addScaledVector(sunU, anchorB * SHADOW_STEP).add(vOff).add(world.position);
   sun.target.position.copy(sunP);
   sun.position.copy(sunP).add(sunOff);
-  if (world.position.x !== lastWX || world.position.z !== lastWZ) { // the world moved: carry the old map's frustum with it
+  if (moved || world.position.x !== lastWX || world.position.z !== lastWZ) { // the world moved: carry the old map's frustum with it
     lastWX = world.position.x; lastWZ = world.position.z;
     sun.updateMatrixWorld(); sun.target.updateMatrixWorld(); sun.shadow.updateMatrices(sun);
   }
@@ -213,6 +238,7 @@ function step(dt) {
     flakePos[i * 3 + 1] = f.y;
     flakePos[i * 3 + 2] = z;
   }
+  fadeShadows(dt);
   placeSun();
   flakeGeo.setDrawRange(0, live);
   flakeGeo.attributes.position.needsUpdate = true;
@@ -222,8 +248,11 @@ function step(dt) {
 let last = performance.now(), frames = 0, paused = false;
 function render() {
   // shadows are redrawn every 15 frames, and when placeSun finds the view has moved on (a trip)
-  if (frames++ % SHADOW_EVERY === 0) renderer.shadowMap.needsUpdate = true;
+  // (none while the view travels: the shadows are faded out and the map is held)
+  if (frames++ % SHADOW_EVERY === 0 && !shadowHold) renderer.shadowMap.needsUpdate = true;
+  const redraw = renderer.shadowMap.needsUpdate;
   renderer.render(scene, camera);
+  if (redraw) { shadowRedraw = false; shadowDraws++; }   // the map is where the view stands: the shadows may fade back in
   if (DEBUG) debugTick();
 }
 
@@ -337,6 +366,7 @@ window.__village = {
   // test: put the view at X along the trip's line (hold still first), or count the woods' trees
   view: (X, kind) => { village.setView(X, kind); placeSun(); },
   fairClock: t => village.fairClock(t),
+  shadowState: () => ({ k: shadowK, intensity: sun.shadow.intensity, hold: shadowHold, redraw: shadowRedraw, draws: shadowDraws, travelling: village.travelling() }),   // the travel shadow fade
   woodsStats: () => village.woodsStats(),
   flakeU: n => flakes.slice(0, n).map(f => f.u), // the first n flakes' positions along the screen's x axis (world space)
   // render now and return the picture as pixels, for comparing frames
