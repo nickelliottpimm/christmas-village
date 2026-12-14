@@ -45,8 +45,9 @@ const HALT_A = TRACK_LOW_SX, CROSSING_A = -32, BRIDGE_A = 55; // screen x of the
 // a halt at TRIP_B, more woods, then the village again (at +TRIP_L), arriving from the left. Level in the woods;
 // it eases from the right-hand level (-22) to the left-hand level (-24) out of sight in the second woods.
 // THE SCHEDULE: what each pass of the train is, in order, round and round for ever. 'village' is an ordinary visit to the home village (the usual
-// train pass and halt, no journey); 'workshop' and 'seaside' take that journey. The first cycle after load starts at the top. Change it here.
-export const VISITS = ['village', 'village', 'workshop', 'village', 'village', 'seaside'];
+// train pass and halt, no journey); 'workshop', 'seaside' and 'fair' take that journey. The first cycle after load starts at the top. Change it here.
+export const VISITS = ['village', 'village', 'workshop', 'village', 'village', 'seaside', 'village', 'village', 'fair'];
+const JOURNEYS = ['workshop', 'seaside', 'fair'];   // the J key takes these in turn
 const TRIP_L = 1340, TRIP_B = 670;
 // Gentle S-curves through the woods so the train is rarely seen side-on: a sine of n half-waves between two level points,
 // windowed by sin^2 so the line leaves and joins level with no kink. Steepest slope = amp * 2 pi n / length (kept near 0.3,
@@ -100,8 +101,22 @@ function makeLine(syOf, xEnd) {
   }
   return { pts, s, len: s[s.length - 1] };
 }
-const LINES = { workshop: makeLine(tripSy, TRIP_L + 340), seaside: makeLine(seaSy, SEA_XC + 120) };
-let LINE = LINES.workshop; // the line in use: the workshop's loop, or the seaside's out-and-back (same up to screen x ~600)
+/* THE FAIR (round 1): the third journey, a loop like the workshop's. Its line is the workshop's with a dip round the stop, so the halt
+   lies low (sy -40) and the fair has the picture above it. The dip starts after X 540 (every chunk built before the kind is chosen lies
+   on the shared line), eases down 18 to a level stretch from X 640 to 740 (the stop's view, centred on FAIR_X), and back up by X 840,
+   steepest 0.27 (the village's own S-curve is about 0.3). */
+const FAIR_X = TRIP_B + 17, FAIR_DIP = 18;
+const fairSy = X => tripSy(X) - FAIR_DIP * smooth(540, 640, X) * (1 - smooth(740, 840, X));
+/* THE WORKSHOP'S BEND (fair round 4): the workshop's line was dead straight across its stop. It now sags gently round the stop: a raised
+   cosine, WS_BEND low at the stop's view centre (TRIP_B + 17), rising softly to the shared line WS_BEND_W either side (X 567 to 807), level
+   where it joins. Steepest 0.13. Every chunk built before the kind is chosen (X < 540) lies on the shared line, so nothing pops. */
+const WS_BEND = 10, WS_BEND_W = 120;
+const wsBend = X => Math.abs(X - TRIP_B - 17) < WS_BEND_W ? WS_BEND * (0.5 + 0.5 * Math.cos(Math.PI * (X - TRIP_B - 17) / WS_BEND_W)) : 0;
+const wsSy = X => tripSy(X) - wsBend(X);
+const SY_OF = { workshop: wsSy, seaside: seaSy, fair: fairSy };
+const syOfKind = kind => SY_OF[kind] || tripSy;   // no kind (at home): the shared line, which every kind follows near the village
+const LINES = { workshop: makeLine(wsSy, TRIP_L + 340), seaside: makeLine(seaSy, SEA_XC + 120), fair: makeLine(fairSy, TRIP_L + 340) };
+let LINE = LINES.workshop; // the line in use: the workshop's loop, the seaside's out-and-back or the fair's loop (all the same up to screen x ~540; at home, the workshop's)
 const sAt = a => LINE.s[Math.round(a) + 340]; // arc length at screen x a
 const arcAt = (line, X) => { const i = Math.floor(X) + 340; return line.s[i] + (line.s[i + 1] - line.s[i]) * (X - Math.floor(X)); };
 // position and heading at arc length s, offset c across the track (+ toward the camera)
@@ -120,6 +135,7 @@ const nearTrack = (x, z, m) => segDist(x, z, TRACK_LINE) < m;
 const DARK = new THREE.Color(0x27344d), GLASS = new THREE.Color(0x8792ab), WARM = new THREE.Color(0xffb44a), LAMP = new THREE.Color(0xffd27a);
 // bulb colours: light tints, so each bulb is bright in black and white too, not just in colour
 const FAIRY = [0xff6a5c, 0xffd658, 0x8cf59c, 0x8cc6ff, 0xfff3d4].map(c => new THREE.Color(c));
+const FAIR_BULBS = [0xffc25a, 0xfff0cc, 0x8fe6d8, 0xf2a6cc].map(c => new THREE.Color(c)); // the fair's bulbs: amber, cream, soft teal, soft rose (light kinds 100 and up)
 const CLOCK_DAY = new THREE.Color(0xd9c27a), CLOCK_NIGHT = new THREE.Color(0xfff2c8);
 const STABLE_DAY = new THREE.Color(C.timber2), STABLE_NIGHT = new THREE.Color(0xc8702e); // a deep warm glow: enough to silhouette the figures, well below the tree
 
@@ -526,14 +542,29 @@ export function buildVillage(world) {
 
   // local -> world for small static models. rot 0: front (+z local) faces world +z; each step turns 90 degrees
   const turn = (x, z, rot) => { for (let i = 0; i < rot; i++) { const t = x; x = z; z = -t; } return [x, z]; };
-  const model = (cx, cz, rot, y0 = 0) => {
-    const put = (x, y, z, c) => { const [wx, wz] = turn(x + 0.5, z + 0.5, rot); stat.set(cx + Math.floor(wx), y + y0, cz + Math.floor(wz), c); };
+  const modelIn = vox => (cx, cz, rot, y0 = 0) => {
+    const put = (x, y, z, c) => { const [wx, wz] = turn(x + 0.5, z + 0.5, rot); vox.set(cx + Math.floor(wx), y + y0, cz + Math.floor(wz), c); };
     const box = (x0, y0_, z0, x1, y1, z1, c) => {
       for (let x = x0; x <= x1; x++) for (let y = y0_; y <= y1; y++) for (let z = z0; z <= z1; z++) put(x, y, z, typeof c === 'function' ? c(x, y, z) : c);
     };
     const at = (x, y, z) => { const [wx, wz] = turn(x, z, rot); return V.set(cx + wx, y + y0, cz + wz); };
     return { put, box, at };
   };
+  const model = modelIn(stat);
+  // a market stall, front (+z local) open with a counter, a striped awning and three bulbs under it; the village's and the fair's.
+  // awn: [stripe, stripe]; goods: two colours on the counter; bulb(p, x) and glow(p) take world points
+  function stallShape({ box, put, at }, n, awn, goods, bulb, glow) {
+    box(0, 0, 0, 5, 4, 0, C.timber2);
+    box(0, 0, 1, 0, 1, 1, C.timber2); box(5, 0, 1, 5, 1, 1, C.timber2);
+    box(0, 0, 2, 1, 4, 3, C.timber); box(4, 0, 2, 5, 4, 3, C.timber);
+    box(2, 0, 2, 3, 1, 3, C.timber2);
+    box(2, 2, 2, 2, 2, 3, goods[0]); box(3, 2, 2, 3, 2, 3, goods[1]);
+    box(-1, 5, -1, 6, 5, 3, C.timber);
+    box(-1, 6, -1, 6, 6, 3, (x, y, z) => (hash(x, z, n) < 0.2 ? C.snow2 : C.snow));
+    for (let x = -1; x <= 6; x++) { const c = awn[((x + 1) >> 1) % 2]; put(x, 5, 4, c); put(x, 4, 4, c); }
+    for (const x of [0.5, 3, 5.5]) bulb(at(x, 3.5, 5), x);
+    glow(at(3, 0, 6));
+  }
 
   /* ---------- lamp posts ---------- */
   function lamp(x, z, real, power = 120) {
@@ -592,21 +623,8 @@ export function buildVillage(world) {
 
     const AWN = [[C.red, C.cream], [C.roofGreen, C.cream], [C.roofSlate, C.cream], [C.red, C.gold]];
     const GOODS = [C.gold, C.red, C.pine2, C.carriage];
-    function stall(cx, cz, rot, n) {
-      const { box, put, at } = model(cx, cz, rot);
-      box(0, 0, 0, 5, 4, 0, C.timber2);
-      box(0, 0, 1, 0, 1, 1, C.timber2); box(5, 0, 1, 5, 1, 1, C.timber2);
-      box(0, 0, 2, 1, 4, 3, C.timber); box(4, 0, 2, 5, 4, 3, C.timber);
-      box(2, 0, 2, 3, 1, 3, C.timber2);
-      box(2, 2, 2, 2, 2, 3, GOODS[n % 4]); box(3, 2, 2, 3, 2, 3, GOODS[(n + 1) % 4]);
-      box(-1, 5, -1, 6, 5, 3, C.timber);
-      box(-1, 6, -1, 6, 6, 3, (x, y, z) => (hash(x, z, n) < 0.2 ? C.snow2 : C.snow));
-      for (let x = -1; x <= 6; x++) { const c = AWN[n][((x + 1) >> 1) % 2]; put(x, 5, 4, c); put(x, 4, 4, c); }
-      for (const x of [0.5, 3, 5.5]) {
-        const p = at(x, 3.5, 5); fairyM.push(new THREE.Matrix4().makeTranslation(p.x, p.y, p.z)); fairyD.push(n * 3 + x * 2);
-      }
-      groundGlow(at(3, 0, 6), 6, 6);
-    }
+    const stall = (cx, cz, rot, n) => stallShape(model(cx, cz, rot), n, AWN[n], [GOODS[n % 4], GOODS[(n + 1) % 4]],
+      (p, x) => { fairyM.push(new THREE.Matrix4().makeTranslation(p.x, p.y, p.z)); fairyD.push(n * 3 + x * 2); }, p => groundGlow(p, 6, 6));
     stall(PX - 8, PZ - 12, 0, 0); stall(PX + 4, PZ - 12, 0, 1);
     stall(PX - 12, PZ - 2, 1, 2); stall(PX - 12, PZ + 10, 1, 3);
     lamp(PX - 13, PZ + 11, true, 60);  // square's left and right corners on screen: 2 real lights, kept soft
@@ -838,6 +856,7 @@ export function buildVillage(world) {
   const lampPoolMat = additive(glowTexture('disc'));
   // the workshop's glows: same material kind (so no new program), soft-edged textures
   const wsSpillMat = additive(glowTexture('wallSoft')), wsPoolMat = additive(glowTexture('poolSoft')), wsDiscMat = additive(glowTexture('discSoft'));
+  const fairDiscMat = additive(wsDiscMat.map);   // the fair's discs: the soft disc with a colour per copy, like the pools (no new program)
   const beamMat = additive(beamTexture()), haloMat = additive(wsDiscMat.map);   // the same material kind as the other glows (map, instanced, per-copy colour): no new program
   const lampPools = instanced(new THREE.PlaneGeometry(1, 1), lampPoolMat, lampPoolM);
   lampPools.instanceColor = null;
@@ -894,10 +913,13 @@ export function buildVillage(world) {
   const train = { state: 'gap', timer: 4, dir: 1, a: S_LEFT, v: 0, stops: [], dwell: [], turn: [], inside: false, visit: 'village' };
   // a trip: from the village halt, stop at the placeholder halt, then at the village halt again one loop on
   // dwell: the workshop 30 s; the village halt 25 s after a journey (and 25 s before one, below)
-  const TRIP_STOPS = [sAt(TRIP_B) + 17, sAt(TRIP_L + HALT_A) + 17], TRIP_DWELL = [30, DWELL_TRIP], TRIP_DS = sAt(TRIP_L + HALT_A) - sAt(HALT_A);
-  // kind: 'workshop' (the loop) or 'seaside' (out and back). Rightward departures alternate; the first after load is the
-  // workshop. A trip asked for by key (wantKind) takes that kind; alternation then goes on from the last kind taken.
-  const trip = { active: false, want: false, wantKind: null, kind: null, last: 'seaside', camX: 0, shownX: 0, villageX: 0, villageShown: true, loops: 0 };
+  // the loops (workshop, fair) each on their own line: the stops and the loop's length in arc length differ, the fair's line having its dip
+  const loopOf = line => ({ stops: [arcAt(line, TRIP_B) + 17, arcAt(line, TRIP_L + HALT_A) + 17], ds: arcAt(line, TRIP_L + HALT_A) - arcAt(line, HALT_A) });
+  const LOOPS = { workshop: loopOf(LINES.workshop), fair: loopOf(LINES.fair) }, TRIP_DWELL = [30, DWELL_TRIP];
+  // kind: 'workshop' or 'fair' (the loops) or 'seaside' (out and back). The schedule (VISITS) says which; a trip asked for by key
+  // (wantKind) takes that kind, and J (no kind) takes the next of JOURNEYS after the last kind taken (the first J: the workshop).
+  const trip = { gliding: false, target: 0, seaHeld: false, active: false, want: false, wantKind: null, kind: null, last: 'fair', camX: 0, shownX: 0, villageX: 0, villageShown: true, loops: 0 };
+  const nextJourney = () => JOURNEYS[(JOURNEYS.indexOf(trip.last) + 1) % JOURNEYS.length];
   // the seaside's stops: deep inside the covered station (SEA_STOP, centred so the whole train is hidden), then the
   // village halt on the way home (arriving from the right, stopping like any leftward train)
   const SEA_STOP = arcAt(LINES.seaside, SEA_X1) + SEA_LS - 10, SEA_OPEN = arcAt(LINES.seaside, SEA_X1), SEA_DWELL = 25, SEA_TURN = 33;
@@ -923,7 +945,7 @@ export function buildVillage(world) {
     if (T.state === 'gap') {
       T.timer -= dt;
       if (T.timer <= 0) { // the next pass: a key's trip (the schedule then carries on where it was), else the next of VISITS
-        if (trip.want) T.visit = trip.wantKind || (trip.last === 'workshop' ? 'seaside' : 'workshop');
+        if (trip.want) T.visit = trip.wantKind || nextJourney();
         else { T.visit = VISITS[visitIdx]; visitIdx = (visitIdx + 1) % VISITS.length; }
         visitTotal++; visitLog.push(T.visit); if (visitLog.length > 64) visitLog.shift();
         T.dir = T.visit !== 'village' ? 1 : Math.random() < 0.5 ? 1 : -1;   // a journey leaves to the right; a village visit comes from either side
@@ -960,14 +982,14 @@ export function buildVillage(world) {
   /* ---------- the trip: camera glide, scene chunks loaded near the screen, the village swapped out of sight ---------- */
   const OFFX = X => SXK * X; // world shift for X screen units along the line: (+OFFX, 0, -OFFX)
   function startTrip() {
-    const kind = trip.wantKind || (train.visit !== 'village' ? train.visit : trip.last === 'workshop' ? 'seaside' : 'workshop');
+    const kind = trip.wantKind || (train.visit !== 'village' ? train.visit : nextJourney());
     trip.wantKind = null; trip.want = false; trip.active = true; trip.kind = trip.last = kind;
     LINE = LINES[kind]; showSeaGround(kind === 'seaside');
     if (kind === 'seaside') { train.stops = [SEA_STOP, HALT_S - 17]; train.dwell = [SEA_DWELL, DWELL]; train.turn = [true, false]; }
-    else { train.stops = TRIP_STOPS.slice(); train.dwell = TRIP_DWELL.slice(); train.turn = [false, false]; }
+    else { train.stops = LOOPS[kind].stops.slice(); train.dwell = TRIP_DWELL.slice(); train.turn = [false, false]; }
   }
-  function endTrip() { // the train stands at the village halt: the workshop's loop shifts everything back by the loop length (the seaside never moved the village)
-    if (trip.kind === 'workshop') { train.a -= TRIP_DS; trip.camX -= TRIP_L; trip.loops++; }
+  function endTrip() { // the train stands at the village halt: a loop (workshop, fair) shifts everything back by the loop length (the seaside never moved the village)
+    if (trip.kind !== 'seaside') { train.a -= LOOPS[trip.kind].ds; trip.camX -= TRIP_L; trip.loops++; }
     trip.active = false; trip.kind = null; LINE = LINES.workshop; showSeaGround(false);
     setVillage(0); pan(true); placeTrain();
     for (const i of [...chunks.keys()]) dropChunk(i);
@@ -1054,16 +1076,35 @@ export function buildVillage(world) {
   const SEA_QUIET = [[-52, 24, -6, 58], [-58, 62, -70, -8], [14, 100, -20, 80]]; // the station and its approach, the fishing village and jetty, the cliffs and lighthouse
   const seaQuiet = (rx, sy) => SEA_QUIET.some(([a, b, c, d]) => rx > a && rx < b && sy > c && sy < d);
   const CLUMP_LO = 0.31, CLUMP_HI = 0.50;                                           // noise range between gap and clump
+  const FAIR_RX = 80, FAIR_RY = 60;                                                 // the fair's open snow: an ellipse about the stop's view (screen units)
+  // the fair's back fence: two straight runs on the world axes, at local x = FAIR_FENCE[0] (the left run, along z) and z = FAIR_FENCE[1] (the right run,
+  // along x), meeting in a peak behind the helter-skelter; behind the big top's far edge and the wheel's back feet by 6 or more. FAIR_FENCE_SX: its ends
+  const FAIR_FENCE = [-60, -60], FAIR_FENCE_SX = 80;
   function plantChunk(i, legacy = false, kind = trip.kind) {
-    const sea = kind === 'seaside', syOf = sea ? seaSy : tripSy;
+    const sea = kind === 'seaside', fairK = kind === 'fair', syOf = syOfKind(kind);
     const x0 = X0(i), x1 = x0 + CHUNK, scene = !sea && isScene(i), out = { pines: [], dead: [] };
     const stepX = 9, stepY = 8;
     for (let X = x0; X < x1; X += stepX) for (let sy = -88; sy < 80; sy += stepY) {
       const jx = X + (hash(X, sy, 51) - 0.5) * stepX * 0.8, jy = sy + (hash(X, sy, 52) - 0.5) * stepY * 0.8;
-      const ty = syOf(jx);
-      if (nearLine(syOf, jx, jy)) continue;
+      // the workshop's trees stay where they were before its bend: its clearings are still measured from the straight line, and nothing grows
+      // where that line ran; the bent line also keeps its own band clear
+      const ty = (kind === 'workshop' ? tripSy : syOf)(jx);
+      if (nearLine(syOf, jx, jy) || (kind === 'workshop' && nearLine(tripSy, jx, jy))) continue;
       if (hash(X, sy, 54) > 0.88) continue;
-      if (scene && !legacy) { // the workshop's clearing: open snow in an ellipse, a quiet foreground, dense pines round and behind
+      if (scene && !legacy && fairK) { // the fair's clearing: open snow over the whole picture, pines only past its corners and edges
+        const dx = jx - FAIR_X, ex = dx / FAIR_RX, ey = (jy - 4) / FAIR_RY;
+        const back = Math.max(FAIR_FENCE[0] - (0.7071 * dx - 1.4142 * jy), FAIR_FENCE[1] - (-0.7071 * dx - 1.4142 * jy)); // world units behind the back fence (< 0 in front)
+        if (Math.abs(back) < 8 && Math.abs(dx) < FAIR_FENCE_SX + 6) continue;      // nothing on the fence
+        if (ex * ex + ey * ey < 1) {
+          if (back < 8) continue;                                                   // the fair itself: open snow
+          // behind the fence: a loose, ragged line of mixed heights with a few gaps, joining the corner woods; none behind the wheel (its spokes read against snow)
+          if (dx > 14 && dx < 60 && jy < 40) continue;
+          if (hash(X, sy, 56) >= (back < 30 ? 0.62 : 0.42) * smooth(0.16, 0.3, vnoise(jx, jy, 22, 63))) continue;
+        } else {
+          if (jy < ty - 10 && Math.abs(dx) < 110) continue;                         // nothing in front of the line at the halt
+          if (hash(X, sy, 56) >= (Math.abs(dx) < 120 ? 0.85 : 0.1 + 0.92 * smooth(CLUMP_LO, CLUMP_HI, vnoise(jx, jy, 38, 61)))) continue;
+        }
+      } else if (scene && !legacy) { // the workshop's clearing: open snow in an ellipse, a quiet foreground, dense pines round and behind
         const dx = jx - WS_X, ex = dx / 66, ey = (jy - (WS_Y + 30)) / 44;
         if (ex * ex + ey * ey < 1) continue;
         const [tx, ty2] = wsScreen(1, DEER_ZC[1]), tex = (jx - WS_X - tx) / TEAM_RX, tey = (jy - ty2) / TEAM_RY; // open snow all round the reindeer team
@@ -1113,6 +1154,7 @@ export function buildVillage(world) {
   const seaLampMat = new THREE.MeshBasicMaterial(); seaLampMat.polygonOffset = true; seaLampMat.polygonOffsetFactor = -2; seaLampMat.polygonOffsetUnits = -4;
   let ws = null; // the live workshop: its lights and animated parts, to be driven by update()
   let sea = null; // the live coast: its lights, the station's vent
+  let fair = null; // the live fair: its lights, the wheel's bulbs and gondolas' lit bands, the gondolas, the horses (still in round 1b)
   /* the workshop's one moving part: the reindeers' heads, an instanced mesh on the deer's compiled material (so nothing
      compiles on arrival). The elves' animation (two leg poses, carried parcels, a dropped pile) was taken out in the
      freeze; it is recoverable from commit 3388449 (elfAt, runWorkshop, ELF_GEO, PARCEL_GEO). */
@@ -1304,6 +1346,7 @@ export function buildVillage(world) {
     /* paths: from the door past the sleigh, and along to the plank crossing and the platform's end */
     trodden([[-4, 16], [2, 10], [6, 0], [5, -9], [4, -14]], 8);
     trodden([[-4, 16], [20, 14], [40, 10], [54, 8]], 7);
+    { const f = trackFrame(S0 + 33, -5); trodden([[54, 8], [f.x - WS_OX, f.z - WS_OZ]], 7); }   // on down to the planks, which drop with the line's bend
     trodden([[54, 8], [52, 18], [41, 30]], 6);
     parts.push(part(S0 + 33, 0, 0.95, 7, 0.4, 12, C.timber2));                         // planks over the line
     parts.push(...strip(S0 - 37, S0 + 8, 6, 0.4, 0.8, 4.4, C.stone), ...strip(S0 - 37, S0 + 8, 4.1, 0.85, 0.15, 0.7, C.cream)); // the platform
@@ -1364,7 +1407,7 @@ export function buildVillage(world) {
       light(lm(x + 1, 10, z + 1, 3, 3, 3), 1);
       discs.push(lm(x + 1, 0.4, z + 1, 22, 22, 1, 0, -Math.PI / 2));
     };
-    { const [lx, lz] = WL(30, -12); lamp(lx, lz); const [px, pz] = WL(-41, -27); lamp(px, pz); }
+    { const [lx, lz] = WL(30, -12); lamp(lx, lz); const [px, pz] = WL(-41, -27 - Math.round(wsBend(WS_X - 41))); lamp(px, pz); }   // the platform's lamp drops with the line's bend
 
     /* the foreground: a frozen pond like the village's, and three small pines, low and sparse */
     {
@@ -1407,6 +1450,363 @@ export function buildVillage(world) {
     runWorkshop(0);
     for (let k = 0; k < WS_PUFFS; k++) smokeAt.toArray(puffO, (nHouse + STEAM + k) * 3);
     g.userData.ws = true;
+  }
+
+  /* ---------- the Christmas fair (round 1b: layout only, for approval) ----------
+     The third journey's scene, at the stop (screen x FAIR_X), built like the workshop: in the chunk that holds TRIP_B, everything aligned to
+     the world axes like the village houses (+x faces screen right-down, +z left-down), so two sides and the roofs show. Only the halt (the
+     platform, the crossing, the nameboard and the arch of bulbs) follows the track. One voxel mesh on the chunks' compiled material (big top,
+     wheel frame, helter-skelter, merry-go-round base and roof, stalls; casts shadows), trodden snow in the chunk's flat mesh, the fair's
+     bulbs and lit panes in one instanced mesh (light kinds 100 and up: amber, cream, soft teal, soft rose), soft pools and discs on the snow.
+     No real lights, no new shader programs. Built for round 2: the wheel's frame is still, and its gondolas (two instanced meshes, one per
+     colour) and rim bulbs and the gondolas' lit window bands (together in one instanced mesh) are separate parts that can travel round it;
+     the merry-go-round's roof and base are still, and its four horses are two instanced meshes (one per coat). Nothing moves yet.
+     Local coordinates are world units from the ground point under screen (FAIR_X, 0); P(sx, sy) gives the local point under a screen
+     offset from the stop's view centre. Heights: 1 voxel up is 0.866 screen units up. */
+  const [FX, FZ] = Gf(FAIR_X, 0).map(Math.round);
+  const fairPart = (fill, dx, dy, dz) => { const v = new Vox(); fill(v); const g = v.mesh(deerMat).geometry; g.translate(dx, dy, dz); return g; };
+  const FAIR_WHEEL = { R: 19, HH: 29, N: 8, BULBS: 32 };   // rim radius, hub height, gondolas, rim bulbs
+  const FAIR_GEO = {
+    // a gondola, hung from its axle (the origin) between the two rims: the axle runs along z through both rims, the cab hangs below,
+    // upright. One per colour (an instance colour would need a new shader variant): plum and amber, with cream roofs. Its lit window
+    // band is a box of its own (after the rim bulbs, in their mesh), so it glows warm at night like the village's windows
+    gondola: [[C.plum, C.plum2], [C.amber, C.amber2]].map(([body, dark]) => fairPart(v => {
+      v.box(0, 0, -5, 0, 0, 5, C.iron);                                     // the axle, 11 long: through both rims
+      for (const z of [-2, 2]) v.box(0, -1, z, 0, -1, z, C.iron);          // hangers
+      v.box(-4, -2, -3, 4, -2, 3, C.cream);                                 // roof, 9 x 7: it fills the gap between the rims
+      v.box(-3, -8, -3, 3, -3, 3, body);                                    // the cab, 7 x 6 x 7
+      v.box(-3, -8, -3, 3, -8, 3, dark);                                    // its floor
+    }, -0.5, -0.5, -0.5)),
+    // a merry-go-round horse (round 2: small and simple, it need not read as a horse), nose along +x, on its gold pole (the origin at the
+    // pole's foot). Two coats (an instance colour would need a new shader variant): cream and amber, each with a plum saddle
+    horse: [[C.cream, C.amber], [C.amber, C.cream]].map(([H, M]) => fairPart(v => {
+      v.box(-2, 3, 0, 1, 4, 0, H);                                          // body
+      v.box(2, 4, 0, 2, 5, 0, H); v.box(2, 6, 0, 3, 6, 0, H);               // neck and head
+      v.set(-2, 1, 0, H); v.set(-2, 2, 0, H); v.set(1, 1, 0, H); v.set(1, 2, 0, H); // legs
+      v.set(-3, 4, 0, M);                                                   // tail
+      v.set(-1, 5, 0, C.plum);                                              // saddle
+      for (let y = 0; y <= 10; y++) if (y < 3 || y > 5) v.set(0, y, 0, C.gold); // the pole, below and above (up into the canopy)
+    }, -0.5, 0, -0.5)),
+  };
+  /* the fair's movement (round 2), on one clock that loops every 80 s (5 turns of the merry-go-round, 2 of the wheel), held while the
+     lights are held (calm). Sleepy: the merry-go-round turns once in 16 s, its horses bobbing gently (a 4 s swell, each a sixth behind the
+     next); the wheel once in 40 s, its gondolas and their lit bands always upright. Both turn the same way their bulbs chase. */
+  const FAIR_LOOP = 80, CAR_TURN = 16, CAR_BOB = 4, WHEEL_TURN = 40;
+  const fM = new THREE.Matrix4(), fQ = new THREE.Quaternion(), fV = new THREE.Vector3(), fS = new THREE.Vector3(1, 1, 1), fB = new THREE.Vector3(7.3, 1.6, 7.1), fUp = new THREE.Vector3(0, 1, 0);
+  function runFair(dt) {
+    const f = fair;
+    if (!still) f.clock = (f.clock + dt) % FAIR_LOOP;
+    const t = f.clock, { car, wheel } = f, ca = 2 * Math.PI * t / CAR_TURN, wa = 2 * Math.PI * t / WHEEL_TURN;
+    for (let k = 0; k < car.n; k++) {
+      const a = k * 2 * Math.PI / car.n + ca, bob = 0.6 * Math.sin(2 * Math.PI * t / CAR_BOB + k * Math.PI / 3);
+      fM.compose(fV.set(car.x + car.r * Math.cos(a), 2.3 + bob, car.z + car.r * Math.sin(a)), fQ.setFromAxisAngle(fUp, -a - Math.PI / 2), fS);
+      f.horses[k % 2].setMatrixAt(k >> 1, fM);
+    }
+    for (const h of f.horses) h.instanceMatrix.needsUpdate = true;
+    const wm = f.wheelBulbs.mesh, nb = f.wheelBulbs.kinds.length;
+    for (let k = 0; k < wheel.n; k++) {
+      const a = k * 2 * Math.PI / wheel.n + Math.PI / 2 + wa, gx = wheel.x + wheel.r * Math.cos(a), gy = wheel.y + wheel.r * Math.sin(a);
+      fM.makeTranslation(gx, gy, wheel.z); f.gondolas[k % 2].setMatrixAt(k >> 1, fM);
+      fM.compose(fV.set(gx, gy - 5, wheel.z), fQ.identity(), fB); wm.setMatrixAt(nb + k, fM);   // its lit window band
+    }
+    for (const gm of f.gondolas) gm.instanceMatrix.needsUpdate = true;
+    wm.instanceMatrix.needsUpdate = true;
+  }
+  // the slow chases: a gentle swell travelling round (0.55 to 1 of the bulb's light), never a flash. Three crests round the merry-go-round's
+  // canopy, each going round in 8 s; four round the wheel's rim, each in 20 s
+  const fairChase = (a, crests, period) => { const w = 0.5 + 0.5 * Math.cos(crests * a - 2 * Math.PI * fair.clock / period); return 0.55 + 0.45 * w * w; };
+  function buildFair(g, parts) {
+    const v = new Vox(), fg = new THREE.Group();
+    fg.position.set(FX, 0, FZ);
+    const lm = (x, y, z, sx = 1, sy = 1, sz = 1, ry = 0, rx = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, 0, 'YXZ')), new THREE.Vector3(sx, sy, sz));
+    const lights = [], kinds = [], poolL = [], poolK = [], discs = [], discK = [], wheelB = [], wheelK = [];
+    const light = (m, kind) => { lights.push(m); kinds.push(kind); };
+    const pool = (m, k = 1) => { poolL.push(m); poolK.push(k); };
+    const disc = (x, z, d, k = 1, y = 0.4) => { discs.push(lm(x, y, z, d, d, 1, 0, -Math.PI / 2)); discK.push(k); };   // a soft round glow on the snow; k: its strength against a lamp's
+    let bulbN = 0;
+    const bulbK = c => { const i = bulbN++; return 100 + 10 * (c === undefined ? i % 2 : c) + (i * 3) % 10; };   // colour (0 amber, 1 cream, 2 teal, 3 rose) and a twinkle phase
+    const bulb = (x, y, z, c) => light(lm(Math.floor(x) + 0.5, Math.floor(y) + 0.5, Math.floor(z) + 0.5), bulbK(c));   // 1 voxel, like the village's
+    const P = (sx, sy) => WL(sx, sy);
+    const facing = a => Math.cos(a - Math.PI / 4) > -0.3;   // a point round a ride at angle a (atan2 z, x) the camera can see
+    const local = f => [f.x - FX, f.z - FZ];
+    const S0 = sAt(FAIR_X);
+
+    /* trodden snow: 2 x 2 cells in the flat mesh, ragged like the village road */
+    const taken = new Set();
+    const cell = (x, z, col, h = 0.3) => parts.push(colorBox(2, h, 2, col, new THREE.Matrix4().makeTranslation(FX + x + 1, h / 2, FZ + z + 1)));
+    const trodden = (pts, wid) => {
+      for (let s = 0; s < pts.length - 1; s++) {
+        const [ax, az] = pts[s], [bx, bz] = pts[s + 1], len = Math.hypot(bx - ax, bz - az);
+        for (let t = 0; t <= len; t++) {
+          const px = ax + (bx - ax) * t / len, pz = az + (bz - az) * t / len, R = wid * 0.7 + 2;
+          for (let cx = Math.floor((px - R) / 2) * 2; cx <= px + R; cx += 2) for (let cz = Math.floor((pz - R) / 2) * 2; cz <= pz + R; cz += 2) {
+            const k = cx + ',' + cz;
+            if (taken.has(k) || Math.hypot(cx + 1 - px, cz + 1 - pz) > wid * 0.5 * (0.55 + 0.8 * hash(cx, cz, 91))) continue;
+            taken.add(k); cell(cx, cz, hash(cx, cz, 92) < 0.35 ? C.path2 : C.path);
+          }
+        }
+      }
+    };
+
+    /* the halt: a low platform on the near side and a nameboard at its left end; right of the train, a crossing (three boards in the
+       path's colours over the line, trodden snow to it along the near side) and over it, on the far side, an arch of bulbs: the way in.
+       Track-aligned, in the chunk's track mesh. */
+    parts.push(...strip(S0 - 37, S0 + 9, 6, 0.4, 0.8, 4.4, C.stone), ...strip(S0 - 37, S0 + 9, 4.1, 0.85, 0.15, 0.7, C.cream));
+    parts.push(part(S0 - 35, 7.4, 2.2, 1, 3.6, 0.8, C.post), part(S0 - 29, 7.4, 2.2, 1, 3.6, 0.8, C.post),
+      part(S0 - 32, 7.4, 4.4, 8, 2, 0.6, C.plum), part(S0 - 32, 7.5, 4.4, 6, 0.8, 0.6, C.amber));                 // nameboard
+    const AS = S0 + 53, AC = -8, AR = 5, AY = 9;                                                                // the arch: centre along the line, across it, half width, post height
+    for (const [d, col] of [[-2.2, C.path], [0, C.path2], [2.2, C.path]]) parts.push(part(AS + d, 0, 0.8, 1.8, 0.3, 9, col)); // the crossing's boards, between the sleepers
+    for (const d of [-AR, AR]) parts.push(part(AS + d, AC, AY / 2, 2, AY, 2, C.plum));                          // posts
+    for (let k = 0; k <= 12; k++) { const a = Math.PI * k / 12; parts.push(part(AS + AR * Math.cos(a), AC, AY + AR * Math.sin(a), 2, 2, 2, C.teal)); }
+    for (let k = 0; k <= 6; k++) { const a = Math.PI * k / 6, [x, z] = local(trackFrame(AS + AR * Math.cos(a), AC + 1.5)); light(lm(x, AY + AR * Math.sin(a), z), bulbK(k % 2)); }
+    for (const d of [-AR, AR]) for (const y of [2.5, 5.5]) { const [x, z] = local(trackFrame(AS + d, AC + 1.5)); light(lm(x, y, z), bulbK(3)); }
+    { const [x, z] = local(trackFrame(AS, AC - 1)); disc(x, z, 16); }
+    const archIn = local(trackFrame(AS, AC - 4)), archOut = local(trackFrame(AS, AC + 2));
+    trodden([local(trackFrame(S0 + 10, 6.5)), local(trackFrame(AS - 6, 6.5)), local(trackFrame(AS, 5))], 5);   // from the platform's end to the crossing
+    trodden([archOut, archIn], 6);
+
+    /* the merry-go-round, centre: the warm heart (round 2: two-thirds of round 1b's size, in scale with the stalls and the train). A round
+       base with a gold rim, a lit column, a pointed roof in plum and cream over a scalloped canopy with a ring of bulbs under it (they chase
+       slowly round), rounding boards, a glowing floor and a warm ring on the snow; six small horses (their own meshes) go round on their
+       poles, bobbing, while roof and base stay still. */
+    const [cx, cz] = P(-7, -24), RC = 8, CR = 7.5, CH = 13, HR = 5.6, NH = 6;                 // centre, the base's radius, the canopy's radius and height, the horses' circle
+    const sector = (x, z, n) => Math.floor((Math.atan2(z + 0.5, x + 0.5) + Math.PI) / (2 * Math.PI) * n) % n;
+    const carB = [];                                                                           // the canopy's bulbs: [index in the light mesh, angle], for the chase
+    {
+      for (let x = -RC - 1; x <= RC; x++) for (let z = -RC - 1; z <= RC; z++) {
+        const d = Math.hypot(x + 0.5, z + 0.5), st = sector(x, z, 12) % 2 ? C.cream : C.plum;
+        if (d <= RC) { v.set(cx + x, 0, cz + z, C.plum2); v.set(cx + x, 1, cz + z, d > RC - 1.3 ? C.gold : hash(x, z, 71) < 0.3 ? C.timber : C.timber2); }
+        if (d <= CR) v.set(cx + x, CH, cz + z, st);                                            // the canopy, inside the base's edge
+        if (d > CR - 1.5 && d <= CR && sector(x, z, 24) % 2) v.set(cx + x, CH - 1, cz + z, st); // scalloped edge
+      }
+      for (let y = CH + 1; y <= CH + 4; y++) {                                                 // the pointed roof
+        const r = CR - 1.8 * (y - CH);
+        for (let x = -RC; x <= RC; x++) for (let z = -RC; z <= RC; z++) if (Math.hypot(x + 0.5, z + 0.5) <= r) v.set(cx + x, y, cz + z, sector(x, z, 12) % 2 ? C.cream : C.plum);
+      }
+      v.box(cx - 1, CH + 5, cz - 1, cx, CH + 6, cz, C.gold);                                   // finial
+      for (let y = 2; y < CH; y++) v.box(cx - 1, y, cz - 1, cx, y, cz, y === 2 || y === CH - 1 ? C.gold : C.plum); // the column, 2 x 2
+      light(lm(cx + 1.1, 7.5, cz, 0.25, 9, 2), 3); light(lm(cx, 7.5, cz + 1.1, 2, 9, 0.25), 3); // its lit mirror panels, on the two faces the camera sees: warm all day
+      disc(cx, cz, 17, 2.2, 2.06);                                                             // the floor under the canopy glows at night
+      for (let k = 0; k < 24; k++) {                                                           // bulbs under the scallops, on the side the camera sees
+        const a = (k + 0.5) * Math.PI / 12 - Math.PI;
+        if (facing(a)) { carB.push([lights.length, a]); bulb(cx + (CR - 0.3) * Math.cos(a), CH - 2, cz + (CR - 0.3) * Math.sin(a), k % 2); }
+      }
+      for (let k = 0; k < 12; k++) {                                                           // the rounding boards: a lit panel on each plum stripe of the canopy's edge, warm all day
+        const a = (k + 0.5) * Math.PI / 6 - Math.PI;
+        if (k % 2 === 0 && facing(a)) light(lm(cx + (CR + 0.1) * Math.cos(a), CH + 0.5, cz + (CR + 0.1) * Math.sin(a), 0.3, 0.8, 2.4, -a), 0);
+      }
+      for (let k = 0; k < 8; k++) { const a = (k + 0.5) * Math.PI / 4 - Math.PI; if (facing(a)) bulb(cx + 6 * Math.cos(a), CH + 1.6, cz + 6 * Math.sin(a), k % 2 ? 3 : 0); } // a ring on the roof
+      disc(cx, cz, 30, 1.4);                                                                   // a warm ring on the snow round it at night
+    }
+    const horseM = [[], []];                                                                   // placed each frame by runFair; this is the start
+    for (let k = 0; k < NH; k++) { const a = k * 2 * Math.PI / NH; horseM[k % 2].push(lm(cx + HR * Math.cos(a), 2.3, cz + HR * Math.sin(a), 1, 1, 1, -a - Math.PI / 2)); }
+
+    /* the big top, upper left: wide red and cream stripes on the walls and the roof, a scalloped edge, a glowing doorway facing the
+       camera with teal flaps pulled back, a gold pole and one amber flag (approved in round 1) */
+    const [bx, bz] = P(-35, 9), BR = 15;
+    {
+      const stripe = (x, z) => sector(x, z, 12) % 2 ? C.cream : C.red;
+      const doorA = Math.PI / 4, dOff = (x, z) => { let d = Math.atan2(z + 0.5, x + 0.5) - doorA; if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; return Math.abs(d) * BR; };
+      const roofH = d => 8 + (d > 7 ? (BR + 1.2 - d) * 0.6 : (BR + 1.2 - 7) * 0.6 + (7 - d) * 1.4);
+      for (let x = -BR - 2; x <= BR + 1; x++) for (let z = -BR - 2; z <= BR + 1; z++) {
+        const d = Math.hypot(x + 0.5, z + 0.5), od = dOff(x, z);
+        if (d > BR - 1.6 && d <= BR) for (let y = 0; y <= 7; y++) if (!(od < 3.5 && y <= 5)) v.set(bx + x, y, bz + z, stripe(x, z));
+        if (d > BR && d <= BR + 1.3 && od >= 3.5 && od < 5.5) for (let y = 0; y <= 5; y++) v.set(bx + x, y, bz + z, C.teal); // the flaps, pulled back
+        if (d <= BR + 1.2) { const top = Math.round(roofH(d)); for (let y = Math.max(8, top - 1); y <= top; y++) v.set(bx + x, y, bz + z, stripe(x, z)); }
+        if (d > BR && d <= BR + 1.2 && sector(x, z, 24) % 2) v.set(bx + x, 7, bz + z, stripe(x, z)); // scallops under the eave
+      }
+      // round 3: a string of small warm bulbs round the eave, just outside the scallops (amber and cream in turn), and three strings
+      // from the eave up to the top of the pole under the flag, straight like guy lines. Fair bulbs: lit all day, twinkling like the village's
+      for (let k = 0; k < 40; k++) { const a = (k + 0.5) * Math.PI / 20 - Math.PI; if (facing(a)) bulb(bx + (BR + 1.7) * Math.cos(a), 7, bz + (BR + 1.7) * Math.sin(a), k % 2); }
+      for (const a of [Math.PI / 4 - 1.15, Math.PI / 4, Math.PI / 4 + 1.15]) for (let j = 1; j < 10; j++) {
+        const f = j / 10, d = (BR + 1.7) * (1 - f);
+        bulb(bx + d * Math.cos(a), 7 + f * 19, bz + d * Math.sin(a), j % 2);
+      }
+      v.box(bx - 1, 22, bz - 1, bx, 25, bz, C.gold); for (let y = 26; y <= 30; y++) v.set(bx, y, bz, C.gold);   // the pole
+      v.box(bx + 1, 27, bz, bx + 6, 30, bz, C.amber); v.del(bx + 6, 28, bz); v.del(bx + 6, 29, bz);   // the flag, a notch in its tail
+      const dx = Math.cos(doorA), dz = Math.sin(doorA);
+      light(lm(bx + (BR - 2.4) * dx, 3, bz + (BR - 2.4) * dz, 7, 6, 0.5, Math.PI / 4), 0);       // the lit inside, seen through the doorway
+      v.box(bx + Math.round((BR - 3) * dx) - 3, 0, bz + Math.round((BR - 3) * dz) - 3, bx + Math.round((BR - 3) * dx) + 2, 0, bz + Math.round((BR - 3) * dz) + 2, C.straw); // sawdust inside the door
+      pool(lm(bx + (BR + 4.5) * dx, 0.35, bz + (BR + 4.5) * dz, 12, 9, 1, Math.PI / 4, -Math.PI / 2), 1.2);
+      disc(bx + (BR + 2.5) * dx, bz + (BR + 2.5) * dz, 10, 0.55);                               // round 3: a slightly stronger doorway glow on the snow
+    }
+    const bigTopDoor = [bx + (BR + 3) * Math.cos(Math.PI / 4), bz + (BR + 3) * Math.sin(Math.PI / 4)];
+
+    /* the helter-skelter, upper middle: a tall round tower in upright stripes of two teals with a plum pointed cap, and round it one continuous
+       slide, 3 wide and 3 deep with a raised outer edge, falling steadily all the way: from a dark doorway at the top on the left, two and an eighth
+       turns down past the front each time, to a run-out on toward the right. Each lap is 12 below the last, so the spiral reads; bulbs
+       along its edge show it at night. */
+    const [hx, hz] = P(0, 10), TOP = 26, TURNS = 2.125, DROP = (TOP - 1) / TURNS, A0 = 3 * Math.PI / 4, RI = 3.6, RO = 6.6;
+    {
+      const turnOf = th => { let f = (A0 - th) / (2 * Math.PI); return f - Math.floor(f); };   // how far round from the top, 0..1
+      for (let ox = -7; ox <= 6; ox++) for (let oz = -7; oz <= 6; oz++) {
+        const px = ox + 0.5, pz = oz + 0.5, d = Math.hypot(px, pz), th = Math.atan2(pz, px);
+        if (d <= RI) for (let y = 0; y <= TOP + 3; y++) v.set(hx + ox, y, hz + oz, d > 2.6 && y > TOP && Math.abs(turnOf(th) - Math.round(turnOf(th))) < 0.07 ? C.iron : sector(ox, oz, 12) % 2 ? C.teal2 : C.teal); // the tower in upright stripes, darker than the slide (so its bands read as a slide, not rings), a doorway at the top
+        if (d <= RI || d > RO) continue;
+        for (let n = 0; n < 3; n++) {
+          const t = turnOf(th) + n;
+          if (t > TURNS + 1e-6) continue;
+          const y = TOP - Math.round(t * DROP);
+          v.set(hx + ox, y, hz + oz, C.butter); v.set(hx + ox, y - 1, hz + oz, d > RO - 1 ? C.amber : C.plum2); v.set(hx + ox, y - 2, hz + oz, C.plum2); // 3 deep: a bright surface, its outer face amber
+          if (d > RO - 1) v.set(hx + ox, y + 1, hz + oz, C.plum);                            // the raised outer edge
+        }
+      }
+      for (let ox = 0; ox <= 12; ox++) for (let oz = 4; oz <= 6; oz++) { v.set(hx + ox, 1, hz + oz, C.butter); v.set(hx + ox, 0, hz + oz, C.plum2); if (oz === 6) v.set(hx + ox, 2, hz + oz, C.plum); } // the run-out, on along +x
+      for (let k = 0; k < 5; k++) {                                                            // the cap
+        const r = 5.2 - k;
+        for (let ox = -6; ox <= 5; ox++) for (let oz = -6; oz <= 5; oz++) if (Math.hypot(ox + 0.5, oz + 0.5) <= r) v.set(hx + ox, TOP + 4 + k, hz + oz, sector(ox, oz, 8) % 2 ? C.plum : C.plum2);
+      }
+      v.box(hx - 1, TOP + 9, hz - 1, hx, TOP + 10, hz, C.gold);
+      for (let k = 0; k < 12; k++) { const a = (k + 0.5) * Math.PI / 6 - Math.PI; if (facing(a)) bulb(hx + 4.4 * Math.cos(a), TOP + 3, hz + 4.4 * Math.sin(a), k % 2 ? 2 : 3); } // bulbs under the cap
+      for (let k = 1; k < TURNS * 14; k++) {                                                   // bulbs along the slide's edge, on the side the camera sees
+        const t = k / 14, a = A0 - 2 * Math.PI * t;
+        if (Math.cos(a - Math.PI / 4) > 0) bulb(hx + 6.6 * Math.cos(a), TOP - Math.round(t * DROP) + 2, hz + 6.6 * Math.sin(a), k % 2 ? 2 : 3);
+      }
+      disc(hx + 3, hz + 3, 20);
+      // the slide's surface glows softly at dusk and night (soft discs on it, by lampOn), top to ground and along the run-out
+      for (let t = 0.5 / 24; t < TURNS; t += 1 / 24) { const a = A0 - 2 * Math.PI * t; disc(hx + 5.1 * Math.cos(a), hz + 5.1 * Math.sin(a), 4.4, 2.6, TOP - Math.round(t * DROP) + 1.06); }
+      for (let ox = 0.5; ox < 13; ox += 1.5) disc(hx + ox + 0.5, hz + 5.5, 4.4, 2.6, 2.06);
+      for (let t = 0.5 / 28; t < TURNS; t += 1 / 28) {                                         // and a soft upright glow along its edge on the side the camera sees
+        const a = A0 - 2 * Math.PI * t;
+        if (Math.cos(a - Math.PI / 4) > 0.1) { discs.push(lm(hx + 6.9 * Math.cos(a), TOP - Math.round(t * DROP) + 0.8, hz + 6.9 * Math.sin(a), 3.2, 2.6, 1, Math.PI / 4)); discK.push(1.6); }
+      }
+      for (let ox = 1; ox < 13; ox += 2) { discs.push(lm(hx + ox + 0.5, 1.6, hz + 7.2, 3.2, 2.4, 1, Math.PI / 4)); discK.push(1.6); }
+    }
+    const helterFoot = [hx + 14, hz + 5];
+
+    /* the ferris wheel, upper right, in 3/4 view (approved in round 1): its face turned down-left (+z), toward the middle. Two rims 9
+       apart in depth (teal, the far one darker), eight spokes each, an axle on two A-frames (plum), a boarding deck; eight gondolas hung
+       between the rims and 32 bulbs round the near rim, all in meshes of their own */
+    const [wx, wzm] = P(36, -7), { R: WR, HH, N: WN, BULBS: WB } = FAIR_WHEEL, ZN = wzm + 4, ZF = wzm - 5;
+    {
+      for (let x = -WR - 2; x <= WR + 1; x++) for (let y = -WR - 2; y <= WR + 1; y++) {
+        const px = x + 0.5, py = y + 0.5, d = Math.hypot(px, py);
+        let col = null, far = null;
+        if (d > WR - 1 && d <= WR + 1) { col = C.teal; far = C.teal2; }
+        else if (d <= 2.6) { col = C.amber; far = C.teal2; }
+        else if (d <= WR - 1) for (let k = 0; k < 8; k++) {                                   // spokes, between the gondolas
+          const a = (k + 0.5) * Math.PI / 4, along = px * Math.cos(a) + py * Math.sin(a), across = -px * Math.sin(a) + py * Math.cos(a);
+          if (along > 0 && Math.abs(across) < 0.9) { col = C.cream; far = C.teal2; break; }
+        }
+        if (!col || HH + y < 0) continue;
+        const rim = d > WR - 1;
+        v.set(wx + x, HH + y, ZN, col); if (rim) v.set(wx + x, HH + y, ZN + 1, col);
+        v.set(wx + x, HH + y, ZF + 1, far); if (rim) v.set(wx + x, HH + y, ZF, far);
+      }
+      v.box(wx - 1, HH - 1, ZF - 3, wx, HH, ZN + 4, C.iron);                                   // the axle
+      for (const zs of [[ZN + 3, ZN + 4], [ZF - 3, ZF - 2]]) for (const side of [-1, 1]) for (let y = 0; y < HH; y++) {   // the A-frames, both sides
+        const xc = wx + side * 12 * (1 - (y + 0.5) / HH), x0 = Math.round(xc - 1);
+        v.box(x0, y, zs[0], x0 + 1, y, zs[1], C.plum);
+      }
+      for (const side of [-1, 1]) for (const zs of [ZN + 2, ZF - 4]) v.box(wx + side * 12 - 2, 0, zs, wx + side * 12 + 1, 1, zs + 3, C.stone); // feet
+      v.box(wx - 6, 0, ZF - 1, wx + 5, 0, ZN + 2, (x, y, z) => ((x + z) & 1 ? C.timber : C.timber2)); // the boarding deck
+      for (let k = 0; k < WB; k++) { const a = k * 2 * Math.PI / WB; wheelB.push(lm(wx + WR * Math.cos(a), HH + WR * Math.sin(a), ZN + 2.5)); wheelK.push(bulbK(k % 4 === 3 ? 3 : k % 2)); }
+      disc(wx, wzm, 22);
+    }
+    const gondolaM = [[], []], gondolaL = [];
+    for (let k = 0; k < WN; k++) {
+      const a = k * 2 * Math.PI / WN + Math.PI / 2, gx = wx + WR * Math.cos(a), gy = HH + WR * Math.sin(a);
+      gondolaM[k % 2].push(lm(gx, gy, wzm + 0.5));
+      gondolaL.push(lm(gx, gy - 5, wzm + 0.5, 7.3, 1.6, 7.1));                               // its lit window band, all round the cab
+    }
+    const wheelFoot = [wx + 7, wzm + 7];
+
+    /* the stalls: seven, a quarter bigger than the village's (7 wide, 5 deep, roofs 9 x 7 under snow, posts 7 high), in two gently curved rows that
+       line lanes in to the merry-go-round: four lower left facing +x (screen right-down), three lower right facing +z (left-down), with
+       the crossing's lane running along them. Striped awnings in plum, teal, amber and cream (no red), four bulbs under each, a warm lit
+       counter front and back, a glow on the snow; three wear a chunky sign on the roof: a candy cane, a star and a mug. */
+    const AWN_F = [[C.plum, C.cream], [C.teal, C.cream], [C.amber, C.plum], [C.cream, C.teal], [C.teal, C.amber], [C.amber, C.cream], [C.plum, C.amber]];
+    const GOODS_F = [[C.amber, C.plum], [C.cream, C.teal], [C.rose, C.cream], [C.plum, C.amber], [C.amber2, C.cream], [C.cocoa, C.cream], [C.teal, C.gold]];
+    const fm = modelIn(v);
+    const SIGNS = {
+      cane: ({ put }) => {                                                                      // a candy cane, 2 thick, rose and cream stripes
+        for (const [x, y] of [[2, 9], [3, 9], [2, 10], [3, 10], [2, 11], [3, 11], [2, 12], [3, 12], [2, 13], [3, 13], [2, 14], [3, 14], [3, 15], [4, 15], [4, 16], [5, 16], [5, 15], [6, 15], [6, 14], [5, 14], [6, 13], [5, 13]])
+          for (const z of [2, 3]) put(x, y, z, ((x + y) & 3) < 2 ? C.rose : C.cream);
+      },
+      star: ({ put }) => {                                                                      // a gold star, five chunky points
+        const rows = { 17: [[3, 4]], 16: [[3, 4]], 15: [[2, 5]], 14: [[-2, 9]], 13: [[-1, 8]], 12: [[0, 7]], 11: [[0, 7]], 10: [[-1, 2], [5, 8]], 9: [[-2, 0], [7, 9]] };
+        for (const y in rows) for (const [a, b] of rows[y]) for (let x = a; x <= b; x++) for (const z of [2, 3]) put(x, +y, z, C.gold);
+      },
+      mug: ({ box }) => {                                                                       // a mug of hot chocolate: cream, cocoa at the top, a handle
+        box(1, 9, 2, 5, 14, 3, C.cream); box(2, 14, 2, 4, 14, 3, C.cocoa); box(6, 10, 2, 7, 13, 3, C.cream); box(6, 11, 3, 6, 12, 3, C.cocoa);
+      },
+    };
+    const steamAt = new THREE.Vector3();
+    const fstall = (sx, sy, rot, n, sign) => {
+      const [X, Z] = P(sx, sy), [ox, oz] = turn(3.5, 2.5, rot), m = fm(Math.round(X - ox), Math.round(Z - oz), rot), { box, put, at } = m;
+      const awn = AWN_F[n], goods = GOODS_F[n];
+      box(0, 0, 0, 6, 6, 0, C.timber2);                                                        // back wall
+      box(0, 0, 1, 0, 1, 2, C.timber2); box(6, 0, 1, 6, 1, 2, C.timber2);                      // low sides
+      box(0, 0, 3, 1, 6, 4, C.timber); box(5, 0, 3, 6, 6, 4, C.timber);                        // front posts, 2 x 2
+      box(2, 0, 3, 4, 1, 4, C.timber2);                                                        // the counter
+      box(2, 2, 3, 2, 2, 4, goods[0]); box(3, 2, 3, 3, 2, 4, goods[1]); box(4, 2, 3, 4, 2, 4, goods[0]); // goods on it
+      box(-1, 7, -1, 7, 7, 5, C.timber);                                                       // roof
+      box(-1, 8, -1, 7, 8, 5, (x, y, z) => (hash(x + 7 * n, z, n) < 0.2 ? C.snow2 : C.snow));   // its snow
+      for (let x = -1; x <= 7; x++) { const c = awn[((x + 1) >> 1) % 2]; put(x, 7, 6, c); put(x, 6, 6, c); if ((x + 1) % 2 === 0) put(x, 5, 6, c); } // striped awning, scalloped
+      for (const x of [0, 2.4, 4.6, 7]) { const p = at(x, 4.5, 6.6); light(lm(p.x, p.y, p.z), bulbK(n % 2 ? 0 : undefined)); }
+      { const p = at(3.5, 1, 5.06); light(lm(p.x, p.y, p.z, rot % 2 ? 0.25 : 3, 1.6, rot % 2 ? 3 : 0.25), 0); } // the lit counter front
+      { const p = at(3.5, 4, 1.15); light(lm(p.x, p.y, p.z, rot % 2 ? 0.3 : 5, 3, rot % 2 ? 5 : 0.3), 0); } // a warm lit back wall inside the booth
+      { const p = at(3.5, 0, 8.5); disc(p.x, p.z, 12, 1.3); }
+      if (sign) SIGNS[sign](m);
+      if (sign === 'mug') { const p = at(3.5, 15, 2.5); steamAt.set(FX + p.x, p.y, FZ + p.z); } // where the steam rises (world coordinates, like the smoke)
+      const f = at(3.5, 0, 9); return [f.x, f.z];
+    };
+    const bow = k => 2 * Math.sin(Math.PI * k / 3);                                          // the left row's gentle curve, world units out toward its lane
+    const leftFronts = [], rightFronts = [];
+    for (let k = 0; k < 4; k++) leftFronts.push(fstall(-48 + 7.6 * k + 1.41 * bow(k), -30.5 + 3.8 * k - 0.71 * bow(k), 1, k, [null, 'cane', null, 'star'][k]));
+    [[10, -27], [22, -29.5], [34, -31]].forEach(([sx, sy], k) => rightFronts.push(fstall(sx, sy, 0, 4 + k, [null, 'mug', null][k])));
+
+    /* the back fence (round 1c): low post and rail like the village's (2 x 2 posts 4 high every 6 with snow on top, one rail 2 high), in two
+       straight runs on the world axes from the left woods up to a peak behind the helter-skelter and down to the right woods; well behind
+       every ride. Lantern posts just inside it where it shows between the rides: a soft lamp (lit at dusk and night) and a small glow. */
+    {
+      const [XL, ZR] = FAIR_FENCE, ZE = Math.round(XL + FAIR_FENCE_SX / SXK), XE = Math.round(ZR + FAIR_FENCE_SX / SXK);   // the runs' far ends
+      const post = (x, z) => { v.box(x, 0, z, x + 1, 3, z + 1, C.timber); v.box(x, 4, z, x + 1, 4, z + 1, C.snow); };
+      for (let z = ZR; z <= ZE; z++) { v.set(XL + 1, 1, z, C.timber2); v.set(XL + 1, 2, z, C.timber2); }       // the left run's rail, along z
+      for (let x = XL; x <= XE; x++) { v.set(x, 1, ZR + 1, C.timber2); v.set(x, 2, ZR + 1, C.timber2); }       // the right run's rail, along x
+      for (let z = ZR; z <= ZE; z += 6) post(XL, z);
+      for (let x = XL + 6; x <= XE; x += 6) post(x, ZR);
+      const lantern = (x, z) => {
+        v.box(x, 0, z, x + 1, 5, z + 1, C.post); v.box(x - 1, 9, z - 1, x + 2, 9, z + 2, C.post); v.box(x, 10, z, x + 1, 10, z + 1, C.snow);
+        light(lm(x + 1, 7.5, z + 1, 2.4, 3, 2.4), 1);
+        disc(x + 1, z + 1, 14, 0.8);
+      };
+      for (const sx of [-70, -56, -13]) lantern(XL + 4, Math.round(XL + 4 - sx / SXK));              // on the left run
+      for (const sx of [13, 60, 72]) lantern(Math.round(ZR + 4 + sx / SXK), ZR + 4);                   // on the right run
+    }
+
+    /* paths: over the crossing and in through the arch, along the right-hand lane to the merry-go-round, round it, down the left-hand
+       lane, and out to each of the rides */
+    const cFront = [cx + 7, cz + 7], cLeft = [cx - 3, cz + 10], cBack = [cx - 9, cz - 4], cRight = [cx + 10, cz - 3];
+    trodden([archIn, rightFronts[2], rightFronts[1], rightFronts[0], cFront], 6);
+    trodden([cFront, cLeft, leftFronts[3], leftFronts[2], leftFronts[1], leftFronts[0]], 5);
+    trodden([cBack, [bigTopDoor[0] + 2, bigTopDoor[1] + 2]], 5);
+    trodden([cRight, helterFoot], 4);
+    trodden([cRight, [cRight[0] + 10, cRight[1] - 8], wheelFoot], 5);
+
+    const mesh = v.mesh(chunkMat);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    fg.add(mesh);
+    const lampM = new THREE.InstancedMesh(wsBox, seaLampMat, lights.length);
+    lights.forEach((m, i) => { lampM.setMatrixAt(i, m); lampM.setColorAt(i, DARK); });
+    const wheelM = new THREE.InstancedMesh(wsBox, seaLampMat, wheelB.length + gondolaL.length);   // the rim bulbs, then the gondolas' window bands: they go round together
+    [...wheelB, ...gondolaL].forEach((m, i) => { wheelM.setMatrixAt(i, m); wheelM.setColorAt(i, DARK); });
+    const poolMesh = new THREE.InstancedMesh(windows.geometry, wsPoolMat, poolL.length);
+    poolL.forEach((m, i) => { poolMesh.setMatrixAt(i, m); poolMesh.setColorAt(i, DARK); });
+    const discMesh = new THREE.InstancedMesh(windows.geometry, fairDiscMat, discs.length);   // the soft disc, each with its own strength (same program as the pools)
+    discs.forEach((m, i) => { discMesh.setMatrixAt(i, m); discMesh.setColorAt(i, DARK); });
+    for (const m of [lampM, wheelM, poolMesh, discMesh]) m.frustumCulled = false;
+    fg.add(lampM, wheelM, poolMesh, discMesh);
+    const mk = (geo, list) => { const m = new THREE.InstancedMesh(geo, deerMat, list.length); list.forEach((x, i) => m.setMatrixAt(i, x)); m.frustumCulled = false; m.castShadow = false; m.receiveShadow = true; fg.add(m); return m; };
+    const gondolas = FAIR_GEO.gondola.map((geo, i) => mk(geo, gondolaM[i])), horses = FAIR_GEO.horse.map((geo, i) => mk(geo, horseM[i]));
+    g.add(fg);
+    fair = { lampM, kinds, spillMesh: null, poolMesh, spillK: [], poolK, nSpill: 0, nPool: poolL.length, wheelBulbs: { mesh: wheelM, kinds: wheelK },
+      discs: { mesh: discMesh, k: discK }, gondolas, horses, clock: 0,
+      car: { x: cx, z: cz, r: HR, n: NH, bulbs: carB }, wheel: { x: wx, y: HH, z: wzm + 0.5, r: WR, n: WN } };
+    runFair(0);
+    for (let k = 0; k < WS_PUFFS; k++) steamAt.toArray(puffO, (nHouse + STEAM + k) * 3);   // the hot chocolate's steam: the vent's puffs
+    g.userData.fair = true;
   }
 
   /* ---------- the seaside (round 1: layout blockout) ----------
@@ -1812,12 +2212,12 @@ export function buildVillage(world) {
 
   function buildChunk(i) {
     const g = new THREE.Group(), x0 = X0(i), x1 = x0 + CHUNK, parts = [];
-    const sea = trip.kind === 'seaside';
-    g.userData.line = sea ? 'seaside' : 'workshop';   // the line this chunk's track and trees were laid against
+    const sea = trip.kind === 'seaside', fairK = trip.kind === 'fair';
+    g.userData.line = sea ? 'seaside' : fairK ? 'fair' : 'workshop';   // the line this chunk's track and trees were laid against
     const s0 = sAt(x0), s1 = sea ? Math.min(sAt(x1), SEA_STOP + 12) : sAt(x1); // the seaside's line ends at the buffers
     for (let s = s0; s < s1; s += 3) parts.push(part(s + 1.5, 0, 0.2, 3.4, 0.4, 7, C.ballast));
     for (let s = Math.ceil((s0 - 2) / 4) * 4 + 2; s < s1; s += 4) parts.push(part(s, 0, 0.5, 2, 0.4, 6, C.timber));
-    if (!sea && TRIP_B >= x0 && TRIP_B < x1) buildWorkshop(g, parts); // Santa's workshop at the stop
+    if (!sea && TRIP_B >= x0 && TRIP_B < x1) (fairK ? buildFair : buildWorkshop)(g, parts); // Santa's workshop, or the fair, at the stop
     if (sea && SEA_XC >= x0 && SEA_XC < x1) buildSeaside(g, parts);   // the coast
     if (parts.length) {
       const track = new THREE.Mesh(mergeGeometries(parts), chunkMat);
@@ -1850,6 +2250,7 @@ export function buildVillage(world) {
     const g = chunks.get(i);
     if (g.userData.ws) ws = null;
     if (g.userData.sea) sea = null;
+    if (g.userData.fair) fair = null;
     g.traverse(o => { if (o.isInstancedMesh) o.dispose(); else if (o.isMesh) o.geometry.dispose(); }); // tree shapes are shared: kept
     travel.remove(g);
     chunks.delete(i);
@@ -1864,9 +2265,17 @@ export function buildVillage(world) {
       // the seaside: the view settles on the coast before the train reaches the station (eased, from 70 to 20 units
       // short of it), and stays there until the train has come out again
       if (trip.kind === 'seaside') target += (SEA_XC - target) * smooth(SEA_XC - 70, SEA_XC - 20, target);
+      // (round 3) once it has settled on the coast it holds there while the train is in the station: turning round (the loco jumps to the
+      // train's other end) no longer creeps the view a unit, which would fade the shadows out and in again
+      if (trip.kind === 'seaside' && train.inside && (trip.seaHeld || target > SEA_XC - 1e-6)) { trip.seaHeld = true; target = SEA_XC; } else trip.seaHeld = false;
       trip.camX += (target - trip.camX) * Math.min(1, dt * 1.2);
+      // the view still has somewhere to go: main fades the ground shadows out meanwhile. Once the target stands still and the view is
+      // nearly there, it settles exactly on it (its last half-pixel step, if any, now, while the shadows are still held)
+      trip.gliding = Math.abs(target - trip.camX) > 0.15 || Math.abs(target - trip.target) > 1e-4;
+      if (!trip.gliding) trip.camX = target;
+      trip.target = target;
       setVillage(trip.camX > TRIP_L / 2 ? TRIP_L : 0); // swapped while it's far off screen (the scene in between)
-    }
+    } else trip.gliding = false;
     const moved = pan(false);
     // hide the village while it's off screen; its lights stay (the light count is part of every shader, and
     // changing it mid-glide would recompile them all)
@@ -1962,8 +2371,9 @@ export function buildVillage(world) {
     },
     trainState: () => ({ ...train }),
     panning: false,
+    travelling: () => trip.gliding,   // the view is on its way somewhere on a trip (not at a stop): main hides the shadows
     // the J key: take the next train out on a trip (bring one in from the left if the line is empty)
-    // kind: 'seaside' or 'workshop' for that one; none takes whichever is next
+    // kind: 'workshop', 'seaside' or 'fair' for that one; none takes whichever is next
     requestTrip(kind) { trip.want = true; trip.wantKind = kind || null; if (train.state === 'gap') train.timer = Math.min(train.timer, 0.5); },
     hideTrain(on) { // test hook: the train and its steam (alphas are restored when it comes back)
       if (on === hideTrainTest) return;
@@ -2000,8 +2410,8 @@ export function buildVillage(world) {
       const f = trackFrame(train.a), sx = SXK * (f.x - f.z), sy = -7 * CY - (f.x + f.z) * K;
       let drawn = null, src = 'none';
       if (Math.abs(sx - trip.villageX) < 170) { drawn = trackSy(sx - trip.villageX); src = 'village'; }
-      else { const i = Math.floor((sx - 170) / CHUNK), g = chunks.get(i); if (g) { drawn = (g.userData.line === 'seaside' ? seaSy : tripSy)(sx); src = 'chunk ' + i + ' ' + g.userData.line; } }
-      return { sx, sy, drawn, src, line: LINE === LINES.seaside ? 'seaside' : 'workshop', chunkLines: [...chunks].map(([i, g]) => [i, g.userData.line]) };
+      else { const i = Math.floor((sx - 170) / CHUNK), g = chunks.get(i); if (g) { drawn = syOfKind(g.userData.line)(sx); src = 'chunk ' + i + ' ' + g.userData.line; } }
+      return { sx, sy, drawn, src, line: Object.keys(LINES).find(k => LINES[k] === LINE), chunkLines: [...chunks].map(([i, g]) => [i, g.userData.line]) };
     },
     // the track that is really drawn: every ballast box in the village's mesh and in every chunk's mesh, read from the geometry (24 vertices a box, 0.4 high on the ground),
     // as (screen x, screen y, source). tools/track-check.js tests these against the followed line.
@@ -2024,11 +2434,11 @@ export function buildVillage(world) {
       for (const [i, g] of chunks) for (const o of g.children) if (o.isMesh && !o.isInstancedMesh && o.geometry.attributes.color && o.material === chunkMat) scan(o, 0, 0, 'chunk ' + i, g.userData.line);
       return { segs, stride, kind: trip.kind, active: trip.active, villageX: trip.villageX, shownX: trip.shownX };
     },
-    lineSy: (kind, X) => (kind === 'seaside' ? seaSy : tripSy)(X),
+    lineSy: (kind, X) => syOfKind(kind)(X),
     villageSy: X => trackSy(X),
     // every tree the plan puts down for a kind, tested against the real line: the nearest the line comes within the tree's width, as base heights above/below it
     treeCheck(kind) {
-      const bad = [], stats = { pines: 0, dead: 0 }, syOf = kind === 'seaside' ? seaSy : tripSy;
+      const bad = [], stats = { pines: 0, dead: 0 }, syOf = syOfKind(kind);
       for (let i = 0; i < NCH; i++) {
         if (kind === 'seaside' && !(X0(i) < SEA_FAR - 10)) continue;
         const plan = plantChunk(i, false, kind);
@@ -2057,6 +2467,7 @@ export function buildVillage(world) {
     workshopClock(c) { if (!ws) return null; if (c !== undefined) { ws.clock = c; ws.headK.fill(-1); runWorkshop(0); } return ws.clock; },
     setViewHalf(h) { viewHalf = h; },                      // main: half the width of what the window shows, in screen units (wide windows keep the village drawn longer)
     calm(on) { smoke.visible = !on; still = on; },
+    fairClock(t) { if (fair) { if (t !== undefined) { fair.clock = ((t % FAIR_LOOP) + FAIR_LOOP) % FAIR_LOOP; runFair(0); } return fair.clock; } return null; }, // test hook: set the fair's movement clock (s)
     boatState: () => sea ? sea.boats.map(b => ({ y: b.grp.position.y - b.p[1], roll: b.grp.rotation.x })) : null,   // test hook: each boat's rise (voxels) and roll (radians)
     holdTrain(on) { trainHold = on; },
     // test hook: over every sea cell, the biggest colour channel written, the biggest rise of any channel over the cell's base colour, and the biggest lamp weight
@@ -2130,18 +2541,21 @@ export function buildVillage(world) {
           b.mesh.instanceMatrix.needsUpdate = b.halo.instanceMatrix.needsUpdate = b.mesh.instanceColor.needsUpdate = b.halo.instanceColor.needsUpdate = true;
         }
       }
-      const lit = ws || sea;
-      if (lit) { // the workshop's and the coast's lights are on all day, brighter at dusk
+      const lit = ws || sea || fair, tw = still ? 0 : elapsed;
+      const fairBulb = k => col.copy(DARK).lerp(FAIR_BULBS[((k - 100) / 10 | 0) % FAIR_BULBS.length], 0.75 + 0.25 * Math.sin(tw * 1.7 + k * 0.37));
+      if (lit) { // the workshop's, the coast's and the fair's lights are on all day, brighter at dusk
         const { lampM, kinds, spillMesh, poolMesh } = lit, day = 0.72 + 0.28 * lampOn;
         for (let i = 0; i < kinds.length; i++) {
           const k = kinds[i];
           if (k === 0) col.copy(DARK).lerp(WARM, day);
           else if (k === 1) col.copy(GLASS).lerp(LAMP, lampOn);
           else if (k === 3) col.copy(WARM).multiplyScalar(0.85 + 0.15 * lampOn);
+          else if (k === 4) col.copy(DARK).lerp(WARM, 0.12 + 0.88 * lampOn);           // the merry-go-round's mirrors: dark by day, bright at night
           else if (k === 8) col.copy(GLASS).lerp(LAMP, lampOn).multiplyScalar(0.4);   // the tree foot's pot tops: a soft warm glow, well under the tree
           else if (k === 7) col.copy(WARM).multiplyScalar(0.62 + 0.12 * lampOn).lerp(FLARE, flare * 0.6);   // the lighthouse lantern, flaring as the beam comes round
           else if (k === 5) col.copy(DARK).lerp(WARM, 0.28 + 0.2 * lampOn);             // the station's lit inside, seen through its open end: quiet
           else if (k === 6) col.copy(DARK).lerp(WARM, 0.34 + 0.2 * lampOn);             // the station's windows: dim
+          else if (k >= 100) fairBulb(k);                                                // the fair's bulbs
           else col.copy(DARK).lerp(FAIRY[(k / 10 | 0) % FAIRY.length], 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + k * 0.37));
           lampM.setColorAt(i, col);
         }
@@ -2160,6 +2574,18 @@ export function buildVillage(world) {
         for (let i = 0; i < d.length; i++) mesh.setColorAt(i, col.copy(DARK).lerp(FAIRY[d[i] % FAIRY.length], 0.75 + 0.25 * Math.sin((still ? 0 : elapsed) * 1.7 + d[i] * 2.1)));
         mesh.instanceColor.needsUpdate = true;
       }
+      if (fair) { // the wheel's rim bulbs: their own mesh (round 2 turns them with the gondolas), the same twinkle as the fair's other bulbs
+        const { mesh, kinds: wk } = fair.wheelBulbs;
+        runFair(dt);
+        for (let i = 0; i < wk.length; i++) mesh.setColorAt(i, fairBulb(wk[i]).multiplyScalar(fairChase(i * 2 * Math.PI / wk.length, 4, 20)));
+        for (const [i, a] of fair.car.bulbs) fair.lampM.setColorAt(i, fairBulb(fair.kinds[i]).multiplyScalar(fairChase(a, 3, 8)));
+        col.copy(DARK).lerp(WARM, 0.72 + 0.28 * lampOn);                                // after them, the gondolas' window bands: warm like the village's windows
+        for (let i = wk.length; i < mesh.count; i++) mesh.setColorAt(i, col);
+        mesh.instanceColor.needsUpdate = true;
+        const dm = fair.discs.mesh, dk = fair.discs.k;
+        for (let i = 0; i < dk.length; i++) dm.setColorAt(i, col.setScalar(Math.min(1, lampOn * 0.45 * dk[i])));
+        dm.instanceColor.needsUpdate = true;
+      }
       if (ws) runWorkshop(dt);
       if (!trainHold) runTrain(dt);
       this.panning = runTrip(dt);
@@ -2167,8 +2593,8 @@ export function buildVillage(world) {
 
       const trainVisible = train.state !== 'gap' && !hideTrainTest;
       const steamOn = trainVisible && !train.inside;
-      const ventOn = ws ? true : sea ? train.state === 'dwell' && train.inside && trip.kind === 'seaside' : false;
-      for (const [g, lo, n, on, gap] of [[0, nHouse, STEAM, steamOn, 0.25], [1, nHouse + STEAM, WS_PUFFS, ventOn, 0.5]]) {
+      const ventOn = ws || fair ? true : sea ? train.state === 'dwell' && train.inside && trip.kind === 'seaside' : false;
+      for (const [g, lo, n, on, gap] of [[0, nHouse, STEAM, steamOn, 0.25], [1, nHouse + STEAM, WS_PUFFS, ventOn, fair ? 1.6 : 0.5]]) {
         reviveIn[g] -= dt;
         if (on && reviveIn[g] <= 0) for (let i = lo; i < lo + n; i++) if (puffDead[i]) {
           puffDead[i] = 0; puffAge[i] = 0; reviveIn[g] = gap;

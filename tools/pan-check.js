@@ -1,11 +1,12 @@
 // Pan check: does a frame after a 1 px pan equal the previous frame shifted 1 px? Falling snow, smoke and the
 // train are hidden; time held. Counts mismatched pixels (any channel differs) over the shifted overlap, at several
 // places along the trip, by day and by night. Writes diff pictures to the folder given, if one is.
-// usage (from the repo root, after npm run build): NODE_PATH=$(npm root -g) node tools/pan-check.js . [folder-for-diffs]
+// usage (from the repo root, after npm run build): NODE_PATH=$(npm root -g) node tools/pan-check.js . [folder-for-diffs] [fair]
+// With `fair` (folder may be '-'), the places are along the fair's line as the view glides in to its stop (fence, pines and rides).
 const { chromium } = require('playwright');
 const path = require('path');
 (async () => {
-  const [repo, out] = process.argv.slice(2);
+  const [repo, outArg, kind] = process.argv.slice(2), out = outArg && outArg !== '-' ? outArg : null;
   const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'] });
   const p = await b.newPage({ viewport: { width: 960, height: 720 } });
   const errs = [];
@@ -14,7 +15,8 @@ const path = require('path');
   await p.goto(`file://${path.resolve(repo)}/dist/index.html`);
   await p.waitForFunction(() => window.__village);
   await p.evaluate(() => { const v = window.__village; v.pause(true); v.drift(false); v.calm(true); v.train('none'); });
-  const places = [['village leaving', 60], ['first woods', 300], ['first woods, dead stand', 330], ['workshop, arriving', 630], ['workshop at the stop', 687], ['second woods, dead stand', 925], ['village arriving', 1290]];
+  if (kind) await p.evaluate(k => window.__village.view(600, k), kind);
+  const places = kind === 'fair' ? [['fair, gliding in', 600], ['fair, nearly there', 650], ['fair at the stop', 687]] : [['village leaving', 60], ['first woods', 300], ['first woods, dead stand', 330], ['workshop, arriving', 630], ['workshop at the stop', 687], ['second woods, dead stand', 925], ['village arriving', 1290]];
   for (const [label, time] of [['day', 0.5], ['night', 0.95]]) {
     for (const [name, X] of places) {
       const r = await p.evaluate(([time, X, dump]) => {

@@ -1,11 +1,11 @@
-// Track check, both trip kinds: at every frame of a whole trip, the loco's position against the track that is drawn under it
+// Track check, every trip kind (workshop, seaside, fair): at every frame of a whole trip, the loco's position against the track that is drawn under it
 // (the village's own mesh near the village, else the chunk's line), whether any chunk was laid against the other line, whether any
 // chunk was built or rebuilt in view, and a static scan of the drawn track for jumps; then every tree the plan places, against the real curve.
-// usage (after npm run build): NODE_PATH=$(npm root -g) node tools/track-check.js . [kinds, default workshop,seaside]
+// usage (after npm run build): NODE_PATH=$(npm root -g) node tools/track-check.js . [kinds, default workshop,seaside,fair]
 const { chromium } = require('playwright');
 const path = require('path');
 (async () => {
-  const [repo, kindsArg = 'workshop,seaside'] = process.argv.slice(2);
+  const [repo, kindsArg = 'workshop,seaside,fair'] = process.argv.slice(2);
   const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'] });
   const p = await b.newPage({ viewport: { width: 960, height: 720 } });
   const errs = [];
@@ -19,17 +19,19 @@ const path = require('path');
   for (const kind of kindsArg.split(',')) {
     // static: the drawn track along the whole line, step 1
     const scan = await p.evaluate(kind => {
-      const v = window.__village, drawn = X => X < 170 ? v.villageSy(X) : X >= 1170 && kind === 'workshop' ? v.villageSy(X - 1340) : v.lineSy(kind, X);
+      const v = window.__village, drawn = X => X < 170 ? v.villageSy(X) : X >= 1170 && kind !== 'seaside' ? v.villageSy(X - 1340) : v.lineSy(kind, X);
       let jump = 0, at = 0; const end = kind === 'seaside' ? 640 : 1340 + 100;
       for (let X = -100; X < end; X++) { const d = Math.abs(drawn(X + 1) - drawn(X)); if (d > jump) { jump = d; at = X; } }
       let worstSlope = 0, sat = 0;
       for (let X = 170; X < (kind === 'seaside' ? 640 : 1170); X++) { const d = Math.abs(v.lineSy(kind, X + 1) - v.lineSy(kind, X)); if (d > worstSlope) { worstSlope = d; sat = X; } }
-      // the lines must agree wherever both can be built before the kind is chosen
-      let diff = 0, dat = 0; for (let X = -100; X < 545; X++) { const d = Math.abs(v.lineSy('workshop', X) - v.lineSy('seaside', X)); if (d > diff) { diff = d; dat = X; } }
+      // the lines must agree wherever chunks can be built before the kind is chosen (the seaside's bend starts at 541, the fair's dip at 540)
+      let diff = 0, dat = 0; const other = kind === 'workshop' ? 'seaside' : kind;
+      for (let X = -100; X < 540; X++) { const d = Math.abs(v.lineSy('workshop', X) - v.lineSy(other, X)); if (d > diff) { diff = d; dat = X; } }
       return { jump, at, worstSlope, sat, diff, dat };
     }, kind);
-    console.log(`${kind}: static drawn-track max step per unit ${scan.jump.toFixed(3)} at X=${scan.at}; steepest line slope past the village ${scan.worstSlope.toFixed(3)} at X=${scan.sat}; workshop and seaside lines differ by up to ${scan.diff.toFixed(2)} (X=${scan.dat}) below X=545`);
+    console.log(`${kind}: static drawn-track max step per unit ${scan.jump.toFixed(3)} at X=${scan.at}; steepest line slope past the village ${scan.worstSlope.toFixed(3)} at X=${scan.sat}; the workshop's line and the ${kind === 'workshop' ? 'seaside' : kind}'s differ by up to ${scan.diff.toFixed(2)} (X=${scan.dat}) below X=540`);
     if (scan.jump > 0.45) { console.log('  FAIL: the drawn track jumps'); fail++; }
+    if (scan.diff > 0.05) { console.log('  FAIL: the lines differ where chunks are built before the kind is chosen'); fail++; }
     const r = await p.evaluate(async kind => {
       const v = window.__village; v.trip(kind);
       let maxDev = 0, devFrames = 0, devAt = '', mismatch = 0, noTrack = 0, frames = 0, inView = [], seen = new Map(), t = 0, sawActive = false, worstSrc = '';
@@ -66,7 +68,7 @@ const path = require('path');
   // Must be 0 in every frame, at every size, for both kinds. Sizes are [label, width, height, crt].
   const SIZES = [['4:3 960x720', 960, 720, 0], ['16:9 1920x1080', 1920, 1080, 0], ['very wide 2560x1080', 2560, 1080, 0], ['tall and narrow 480x854', 480, 854, 0], ['small 320x240', 320, 240, 0],
     ['CRT 1280x720', 1280, 720, 1], ['CRT 1920x1080', 1920, 1080, 1], ['preview-like 1024x640', 1024, 640, 0]];
-  const trips = (process.env.TRIPS || 'workshop,seaside,seaside,workshop,workshop,seaside').split(',');
+  const trips = (process.env.TRIPS || 'workshop,seaside,fair,fair,workshop,seaside,seaside,fair,workshop').split(',');
   for (const [label, w, h, crt] of SIZES) {
     await p.setViewportSize({ width: w, height: h });
     const isCrt = await p.evaluate(() => { const c = document.getElementById('view').getBoundingClientRect(); return Math.abs(c.width / c.height - 16 / 9) < 0.02; });
