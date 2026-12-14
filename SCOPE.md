@@ -309,6 +309,12 @@ Goal: a self-running Christmas village for the web and CRT TVs. It is a project 
 - **v1.0 stays locked** on `release/v1.0` as the fallback. It was not touched; no other branch was touched or deleted. The rule "never merge into `main` without the owner's explicit approval" stands: this merge had it.
 - **Embedded test: done** (`tools/embed-test.html`, hidden, not linked from the site; `tools/embed-check.js`): the village in an iframe at 960x720, 1920x1080, 480x854 and 320x240, sized from the iframe's own window; fullscreen and wake lock being refused breaks nothing (the page now doesn't ask for either when the embedding page hasn't allowed it, so no console noise); the V key and button work inside. Click a frame before keys work. Left: the same test on the real website's page.
 
+## Merge to main, 14 Dec 2026
+- **Merged:** `claude/fair` (last commit `07031b7`: the Christmas fair rounds 1 to 3, the travel shadow fade for all scenes, the seaside view hold, the workshop's track bend) into `main` with a plain merge (no squash), on the owner's explicit approval, 14 Dec 2026; the merge commit is `370f235`. The approval had one condition, met before merging: cycle-check showed the train reaching the workshop, seaside and fair on its own with no keys pressed (each at its stop's view, 3 cycles, 27 visits).
+- **After the merge, on a clean checkout of `main`:** `npm ci && npm run build` pass; `crt-check` (0 pixels differ at 1280x720 and 1920x1080), `cycle-check` (3 cycles in order, all 9 scene arrivals with no keys, heap level at 21.2-22.3 MB, W and G overrides), `track-check` (all three trips, 8 window shapes) and `shadow-check` (all three trips) pass.
+- **Live:** the deployed page (christmas-village-ten.vercel.app) is byte-identical to that build. `cycle-check` run against the live page passes (one full cycle: the train reached the workshop, seaside and fair by itself; no console errors), and a minute of real-time running showed no console errors.
+- `release/v1.0` and every other branch were left untouched. The rule "never merge into `main` without the owner's explicit approval" stands: this merge had it. (The website checklist below is unchanged: this round covered none of its three items.)
+
 ## Before going on the website
 - [ ] Embedded test on the real site (`tools/embed-test.html?src=<the page>`; the real page's iframe `allow` settings, if it gives fullscreen).
 - [ ] An overnight run on the real machine (the TV's browser): frame rate, heap, no reload, the cycle still turning in the morning.
