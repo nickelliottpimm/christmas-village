@@ -107,10 +107,16 @@ function makeLine(syOf, xEnd) {
    steepest 0.27 (the village's own S-curve is about 0.3). */
 const FAIR_X = TRIP_B + 17, FAIR_DIP = 18;
 const fairSy = X => tripSy(X) - FAIR_DIP * smooth(540, 640, X) * (1 - smooth(740, 840, X));
-const SY_OF = { workshop: tripSy, seaside: seaSy, fair: fairSy };
-const syOfKind = kind => SY_OF[kind] || tripSy;   // no kind (at home): the workshop's line, which every kind shares near the village
-const LINES = { workshop: makeLine(tripSy, TRIP_L + 340), seaside: makeLine(seaSy, SEA_XC + 120), fair: makeLine(fairSy, TRIP_L + 340) };
-let LINE = LINES.workshop; // the line in use: the workshop's loop, the seaside's out-and-back or the fair's loop (all the same up to screen x ~540)
+/* THE WORKSHOP'S BEND (fair round 4): the workshop's line was dead straight across its stop. It now sags gently round the stop: a raised
+   cosine, WS_BEND low at the stop's view centre (TRIP_B + 17), rising softly to the shared line WS_BEND_W either side (X 567 to 807), level
+   where it joins. Steepest 0.13. Every chunk built before the kind is chosen (X < 540) lies on the shared line, so nothing pops. */
+const WS_BEND = 10, WS_BEND_W = 120;
+const wsBend = X => Math.abs(X - TRIP_B - 17) < WS_BEND_W ? WS_BEND * (0.5 + 0.5 * Math.cos(Math.PI * (X - TRIP_B - 17) / WS_BEND_W)) : 0;
+const wsSy = X => tripSy(X) - wsBend(X);
+const SY_OF = { workshop: wsSy, seaside: seaSy, fair: fairSy };
+const syOfKind = kind => SY_OF[kind] || tripSy;   // no kind (at home): the shared line, which every kind follows near the village
+const LINES = { workshop: makeLine(wsSy, TRIP_L + 340), seaside: makeLine(seaSy, SEA_XC + 120), fair: makeLine(fairSy, TRIP_L + 340) };
+let LINE = LINES.workshop; // the line in use: the workshop's loop, the seaside's out-and-back or the fair's loop (all the same up to screen x ~540; at home, the workshop's)
 const sAt = a => LINE.s[Math.round(a) + 340]; // arc length at screen x a
 const arcAt = (line, X) => { const i = Math.floor(X) + 340; return line.s[i] + (line.s[i + 1] - line.s[i]) * (X - Math.floor(X)); };
 // position and heading at arc length s, offset c across the track (+ toward the camera)
@@ -1080,8 +1086,10 @@ export function buildVillage(world) {
     const stepX = 9, stepY = 8;
     for (let X = x0; X < x1; X += stepX) for (let sy = -88; sy < 80; sy += stepY) {
       const jx = X + (hash(X, sy, 51) - 0.5) * stepX * 0.8, jy = sy + (hash(X, sy, 52) - 0.5) * stepY * 0.8;
-      const ty = syOf(jx);
-      if (nearLine(syOf, jx, jy)) continue;
+      // the workshop's trees stay where they were before its bend: its clearings are still measured from the straight line, and nothing grows
+      // where that line ran; the bent line also keeps its own band clear
+      const ty = (kind === 'workshop' ? tripSy : syOf)(jx);
+      if (nearLine(syOf, jx, jy) || (kind === 'workshop' && nearLine(tripSy, jx, jy))) continue;
       if (hash(X, sy, 54) > 0.88) continue;
       if (scene && !legacy && fairK) { // the fair's clearing: open snow over the whole picture, pines only past its corners and edges
         const dx = jx - FAIR_X, ex = dx / FAIR_RX, ey = (jy - 4) / FAIR_RY;
@@ -1338,6 +1346,7 @@ export function buildVillage(world) {
     /* paths: from the door past the sleigh, and along to the plank crossing and the platform's end */
     trodden([[-4, 16], [2, 10], [6, 0], [5, -9], [4, -14]], 8);
     trodden([[-4, 16], [20, 14], [40, 10], [54, 8]], 7);
+    { const f = trackFrame(S0 + 33, -5); trodden([[54, 8], [f.x - WS_OX, f.z - WS_OZ]], 7); }   // on down to the planks, which drop with the line's bend
     trodden([[54, 8], [52, 18], [41, 30]], 6);
     parts.push(part(S0 + 33, 0, 0.95, 7, 0.4, 12, C.timber2));                         // planks over the line
     parts.push(...strip(S0 - 37, S0 + 8, 6, 0.4, 0.8, 4.4, C.stone), ...strip(S0 - 37, S0 + 8, 4.1, 0.85, 0.15, 0.7, C.cream)); // the platform
@@ -1398,7 +1407,7 @@ export function buildVillage(world) {
       light(lm(x + 1, 10, z + 1, 3, 3, 3), 1);
       discs.push(lm(x + 1, 0.4, z + 1, 22, 22, 1, 0, -Math.PI / 2));
     };
-    { const [lx, lz] = WL(30, -12); lamp(lx, lz); const [px, pz] = WL(-41, -27); lamp(px, pz); }
+    { const [lx, lz] = WL(30, -12); lamp(lx, lz); const [px, pz] = WL(-41, -27 - Math.round(wsBend(WS_X - 41))); lamp(px, pz); }   // the platform's lamp drops with the line's bend
 
     /* the foreground: a frozen pond like the village's, and three small pines, low and sparse */
     {
